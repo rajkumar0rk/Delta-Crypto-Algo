@@ -43,3 +43,49 @@ func TestSequenceBoundary(t *testing.T) {
 		t.Fatal("accepted wrapped sequence")
 	}
 }
+
+func TestSessionSequenceReplay(t *testing.T) {
+	var s SessionSequence
+	if s.Snapshot(0, 10) || s.Accept(0, 11) {
+		t.Fatal("zero generation admitted")
+	}
+	first, ok := s.Begin()
+	if !ok || !s.Snapshot(first, 10) || !s.Accept(first, 11) {
+		t.Fatal("first connection failed")
+	}
+	second, ok := s.Begin()
+	if !ok || second == first || s.Accept(second, 12) {
+		t.Fatal("reconnect reused baseline")
+	}
+	if s.Snapshot(first, 100) || s.Accept(first, 12) {
+		t.Fatal("superseded callback admitted")
+	}
+	if !s.Snapshot(second, 20) {
+		t.Fatal("current snapshot rejected")
+	}
+	s.Disconnect(first)
+	if !s.Accept(second, 21) || s.Accept(second, 23) {
+		t.Fatal("current sequence admission incorrect")
+	}
+	if generation, last, ready, gaps := s.State(); generation != second || last != 21 || ready || gaps != 1 {
+		t.Fatalf("unexpected state: %d %d %v %d", generation, last, ready, gaps)
+	}
+	s.Disconnect(second)
+	if s.Snapshot(second, 30) || s.Accept(second, 31) {
+		t.Fatal("disconnected callback admitted")
+	}
+}
+
+func TestSessionSequenceGenerationExhaustion(t *testing.T) {
+	s := SessionSequence{generation: ^uint64(0) - 1}
+	last, ok := s.Begin()
+	if !ok || !s.Snapshot(last, 10) {
+		t.Fatal("last generation failed")
+	}
+	if generation, ok := s.Begin(); ok || generation != 0 {
+		t.Fatal("generation wrapped")
+	}
+	if s.Snapshot(last, 20) || s.Accept(last, 11) {
+		t.Fatal("exhausted generation admitted")
+	}
+}
