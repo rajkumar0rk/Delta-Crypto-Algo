@@ -14,3 +14,10 @@ sequence numbers. Venue-specific snapshot validation, connection generation
 isolation, subscription transport, bounded queues and reconnect orchestration
 remain to be implemented. No exchange connectivity or live credentials.
 Tests are included; execution and CI have not yet been verified.
+
+Bounded FIFO primitive: capacity is validated before allocation; overflow clears
+all queued events and rejects further admission until explicit recovery. Queue
+metrics expose depth and cumulative overflow count. The caller must stop the
+old generation and recover a snapshot before resetting; transport integration
+is pending. Regression tests cover FIFO wrap, overflow, reset and invalid
+capacity. No UI or trading permission changes. CI execution pending.
