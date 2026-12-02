@@ -1,0 +1,109 @@
+package marketdata
+
+import (
+	"sync"
+	"time"
+)
+
+// BufferedStream combines sequence, freshness and queue admission under one
+// lock. A gap, overflow or expiry discards all pending data and requires a
+// new connection generation and validated snapshot. Values must be immutable.
+type BufferedStream[T any] struct {
+	mu         sync.Mutex
+	queue      *Queue[T]
+	sequence   SessionSequence
+	freshness  Freshness
+	generation uint64
+	maxAge     time.Duration
+	ready      bool
+}
+
+// NewBufferedStream bounds memory and requires a positive freshness budget.
+func NewBufferedStream[T any](capacity int, maxAge time.Duration) *BufferedStream[T] {
+	q := NewQueue[T](capacity)
+	if q == nil || maxAge <= 0 {
+		return nil
+	}
+	return &BufferedStream[T]{queue: q, maxAge: maxAge}
+}
+
+// Begin replaces the connection and discards all old pending events.
+func (s *BufferedStream[T]) Begin() (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ready = false
+	s.queue.Reset()
+	g, ok := s.sequence.Begin()
+	if !ok || !s.freshness.Begin(g) {
+		return 0, false
+	}
+	s.generation = g
+	return g, true
+}
+
+// Snapshot establishes a baseline once per connection after external validation.
+func (s *BufferedStream[T]) Snapshot(g, last uint64, received time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g != s.generation || s.ready || !s.freshness.Observe(g, received) {
+		return false
+	}
+	s.ready = s.sequence.Snapshot(g, last)
+	return s.ready
+}
+
+// Push admits a contiguous update only while the previous observation is fresh.
+func (s *BufferedStream[T]) Push(g, next uint64, received time.Time, value T) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g != s.generation || !s.ready {
+		return false
+	}
+	if !s.freshness.Healthy(g, received, s.maxAge) {
+		s.invalidate()
+		return false
+	}
+	if !s.sequence.Accept(g, next) {
+		_, _, ready, _ := s.sequence.State()
+		if !ready {
+			s.invalidate()
+		}
+		return false
+	}
+	if !s.freshness.Observe(g, received) || !s.queue.Push(value) {
+		s.invalidate()
+		return false
+	}
+	return true
+}
+
+// Pop rejects superseded consumers and checks freshness before delivery.
+func (s *BufferedStream[T]) Pop(g uint64, now time.Time) (T, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var zero T
+	if g != s.generation || !s.ready {
+		return zero, false
+	}
+	if !s.freshness.Healthy(g, now, s.maxAge) {
+		s.invalidate()
+		return zero, false
+	}
+	return s.queue.Pop()
+}
+
+// Disconnect invalidates only the current generation.
+func (s *BufferedStream[T]) Disconnect(g uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g == s.generation {
+		s.invalidate()
+	}
+}
+
+func (s *BufferedStream[T]) invalidate() {
+	s.ready = false
+	s.sequence.Disconnect(s.generation)
+	s.freshness.Disconnect(s.generation)
+	s.queue.Reset()
+}
