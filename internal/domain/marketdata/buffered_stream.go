@@ -107,3 +107,19 @@ func (s *BufferedStream[T]) invalidate() {
 	s.freshness.Disconnect(s.generation)
 	s.queue.Reset()
 }
+
+// Health reports current generation readiness and queue metrics without
+// consuming an event. Expiry invalidates the backlog just as Pop does.
+// A superseded observer cannot invalidate the current connection.
+func (s *BufferedStream[T]) Health(g uint64, now time.Time) (ready bool, depth int, overflows uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g != s.generation || g == 0 {
+		return false, 0, 0
+	}
+	if s.ready && !s.freshness.Healthy(g, now, s.maxAge) {
+		s.invalidate()
+	}
+	depth, _, overflows = s.queue.State()
+	return s.ready, depth, overflows
+}
