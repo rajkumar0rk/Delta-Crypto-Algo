@@ -64,3 +64,32 @@ func TestBufferedStreamDuplicate(t *testing.T) {
 		}
 	}
 }
+
+func TestBufferedStreamHealth(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := NewBufferedStream[int](1, time.Second)
+	old, _ := s.Begin()
+	g, _ := s.Begin()
+	if !s.Snapshot(g, 10, now) || !s.Push(g, 11, now, 11) {
+		t.Fatal("setup failed")
+	}
+	if ready, _, _ := s.Health(old, now.Add(time.Hour)); ready {
+		t.Fatal("superseded generation healthy")
+	}
+	if ready, depth, overflows := s.Health(g, now); !ready || depth != 1 || overflows != 0 {
+		t.Fatal("incorrect healthy queue metrics")
+	}
+	if ready, depth, _ := s.Health(g, now.Add(time.Second)); ready || depth != 0 {
+		t.Fatal("expiry did not clear backlog")
+	}
+	if s.Snapshot(g, 20, now) {
+		t.Fatal("expired generation recovered")
+	}
+	g, _ = s.Begin()
+	if !s.Snapshot(g, 20, now) || !s.Push(g, 21, now, 21) || s.Push(g, 22, now, 22) {
+		t.Fatal("overflow setup failed")
+	}
+	if ready, depth, overflows := s.Health(g, now); ready || depth != 0 || overflows != 1 {
+		t.Fatal("incorrect overflow metrics")
+	}
+}
