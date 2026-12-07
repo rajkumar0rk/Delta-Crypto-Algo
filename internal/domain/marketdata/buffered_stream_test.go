@@ -93,3 +93,22 @@ func TestBufferedStreamHealth(t *testing.T) {
 		t.Fatal("incorrect overflow metrics")
 	}
 }
+
+// A fresh tail must not hide an expired head or permit partial replay.
+func TestBufferedStreamExpiredBacklog(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := NewBufferedStream[int](3, time.Second)
+	g, _ := s.Begin()
+	if !s.Snapshot(g, 10, now) || !s.Push(g, 11, now, 11) || !s.Push(g, 12, now.Add(750*time.Millisecond), 12) {
+		t.Fatal("setup failed")
+	}
+	if value, ok := s.Pop(g, now.Add(time.Second)); ok || value != 0 {
+		t.Fatal("expired backlog delivered")
+	}
+	if ready, depth, _ := s.Health(g, now.Add(time.Second)); ready || depth != 0 {
+		t.Fatal("expired backlog did not invalidate stream")
+	}
+	if s.Snapshot(g, 20, now.Add(time.Second)) {
+		t.Fatal("expired generation recovered without reconnect")
+	}
+}
