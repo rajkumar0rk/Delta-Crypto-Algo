@@ -10,7 +10,7 @@ import (
 // new connection generation and validated snapshot. Values must be immutable.
 type BufferedStream[T any] struct {
 	mu         sync.Mutex
-	queue      *Queue[T]
+	queue      *Queue[bufferedEvent[T]]
 	sequence   SessionSequence
 	freshness  Freshness
 	generation uint64
@@ -18,9 +18,14 @@ type BufferedStream[T any] struct {
 	ready      bool
 }
 
+type bufferedEvent[T any] struct {
+	value    T
+	received time.Time
+}
+
 // NewBufferedStream bounds memory and requires a positive freshness budget.
 func NewBufferedStream[T any](capacity int, maxAge time.Duration) *BufferedStream[T] {
-	q := NewQueue[T](capacity)
+	q := NewQueue[bufferedEvent[T]](capacity)
 	if q == nil || maxAge <= 0 {
 		return nil
 	}
@@ -70,7 +75,7 @@ func (s *BufferedStream[T]) Push(g, next uint64, received time.Time, value T) bo
 		}
 		return false
 	}
-	if !s.freshness.Observe(g, received) || !s.queue.Push(value) {
+	if !s.freshness.Observe(g, received) || !s.queue.Push(bufferedEvent[T]{value: value, received: received}) {
 		s.invalidate()
 		return false
 	}
@@ -89,7 +94,15 @@ func (s *BufferedStream[T]) Pop(g uint64, now time.Time) (T, bool) {
 		s.invalidate()
 		return zero, false
 	}
-	return s.queue.Pop()
+	event, ok := s.queue.Pop()
+	if !ok {
+		return zero, false
+	}
+	if now.Before(event.received) || now.Sub(event.received) >= s.maxAge {
+		s.invalidate()
+		return zero, false
+	}
+	return event.value, true
 }
 
 // Disconnect invalidates only the current generation.
