@@ -64,7 +64,7 @@ func (s *BufferedStream[T]) Push(g, next uint64, received time.Time, value T) bo
 	if g != s.generation || !s.ready {
 		return false
 	}
-	if !s.freshness.Healthy(g, received, s.maxAge) {
+	if !s.healthyBacklog(g, received) {
 		s.invalidate()
 		return false
 	}
@@ -90,7 +90,7 @@ func (s *BufferedStream[T]) Pop(g uint64, now time.Time) (T, bool) {
 	if g != s.generation || !s.ready {
 		return zero, false
 	}
-	if !s.freshness.Healthy(g, now, s.maxAge) {
+	if !s.healthyBacklog(g, now) {
 		s.invalidate()
 		return zero, false
 	}
@@ -103,6 +103,18 @@ func (s *BufferedStream[T]) Pop(g uint64, now time.Time) (T, bool) {
 		return zero, false
 	}
 	return event.value, true
+}
+
+// healthyBacklog checks both the latest observation and oldest pending event.
+// Receipt times are nondecreasing, so checking the head is sufficient.
+func (s *BufferedStream[T]) healthyBacklog(g uint64, now time.Time) bool {
+	if !s.freshness.Healthy(g, now, s.maxAge) {
+		return false
+	}
+	if event, ok := s.queue.Peek(); ok {
+		return !now.Before(event.received) && now.Sub(event.received) < s.maxAge
+	}
+	return true
 }
 
 // Disconnect invalidates only the current generation.
@@ -130,7 +142,7 @@ func (s *BufferedStream[T]) Health(g uint64, now time.Time) (ready bool, depth i
 	if g != s.generation || g == 0 {
 		return false, 0, 0
 	}
-	if s.ready && !s.freshness.Healthy(g, now, s.maxAge) {
+	if s.ready && !s.healthyBacklog(g, now) {
 		s.invalidate()
 	}
 	depth, _, overflows = s.queue.State()

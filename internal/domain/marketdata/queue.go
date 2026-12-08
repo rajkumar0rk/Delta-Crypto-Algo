@@ -39,6 +39,17 @@ func (q *Queue[T]) Push(value T) bool {
 	return true
 }
 
+// Peek returns the oldest admitted item without consuming it.
+func (q *Queue[T]) Peek() (T, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var zero T
+	if q.failed || q.size == 0 {
+		return zero, false
+	}
+	return q.items[q.head], true
+}
+
 // Pop returns the oldest admitted item, unless recovery is required.
 func (q *Queue[T]) Pop() (T, bool) {
 	q.mu.Lock()

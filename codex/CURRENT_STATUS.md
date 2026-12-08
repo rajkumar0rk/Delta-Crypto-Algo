@@ -1,3 +1,7 @@
+## 2026-12-08 — M3 backlog freshness
+
+- Queue head inspection is non-consuming and constant-time. Stream admission, delivery and health now reject expired pending data even when the latest receipt is fresh; recovery requires a new generation and snapshot. Regression tests cover health and admission at the exact expiry boundary. No local suite execution or CI verification yet; no live trading changes.
+
 ## 2026-11-24 — M2 captured public contract fixtures and terms audit
 
 - Prior head `bc87d6da199f2c21e7b6232937682ef32a89b876` passed foundation CI https://github.com/rajkumar0rk/Delta-Crypto-Algo/actions/runs/45394267661 and public evidence https://github.com/rajkumar0rk/Delta-Crypto-Algo/actions/runs/45394267767. The successful probe observed six public records at 2026-11-24T12:31:09.289471+00:00: two xStock-tagged perpetuals, two calls, two puts. The live dated-futures query returned zero records and a null terminal cursor. Samples are selected field projections, not a full venue inventory.

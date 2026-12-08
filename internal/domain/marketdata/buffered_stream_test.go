@@ -112,3 +112,29 @@ func TestBufferedStreamExpiredBacklog(t *testing.T) {
 		t.Fatal("expired generation recovered without reconnect")
 	}
 }
+
+func TestBufferedStreamBacklogAdmissionAndHealth(t *testing.T) {
+	now := time.Unix(100, 0)
+	for _, operation := range []string{"health", "push"} {
+		t.Run(operation, func(t *testing.T) {
+			s := NewBufferedStream[int](4, time.Second)
+			g, _ := s.Begin()
+			if !s.Snapshot(g, 10, now) || !s.Push(g, 11, now, 11) || !s.Push(g, 12, now.Add(750*time.Millisecond), 12) {
+				t.Fatal("setup failed")
+			}
+			if ready, depth, _ := s.Health(g, now.Add(999*time.Millisecond)); !ready || depth != 2 {
+				t.Fatal("fresh backlog rejected")
+			}
+			expiry := now.Add(time.Second)
+			if operation == "push" && s.Push(g, 13, expiry, 13) {
+				t.Fatal("push accepted with expired backlog")
+			}
+			if ready, depth, _ := s.Health(g, expiry); ready || depth != 0 {
+				t.Fatal("expired backlog reported healthy")
+			}
+			if s.Snapshot(g, 20, expiry) {
+				t.Fatal("expired generation recovered without reconnect")
+			}
+		})
+	}
+}
