@@ -138,3 +138,22 @@ func TestBufferedStreamBacklogAdmissionAndHealth(t *testing.T) {
 		})
 	}
 }
+
+func TestBufferedStreamZeroReceiptInvalidatesBeforeSequenceAdmission(t *testing.T) {
+	// A pre-epoch clock makes the zero time appear to be a forward timestamp.
+	now := time.Time{}.Add(-time.Millisecond)
+	s := NewBufferedStream[int](2, time.Second)
+	g, _ := s.Begin()
+	if !s.Snapshot(g, 10, now) || !s.Push(g, 11, now, 11) {
+		t.Fatal("setup failed")
+	}
+	if s.Push(g, 11, time.Time{}, 99) {
+		t.Fatal("zero receipt accepted")
+	}
+	if ready, depth, _ := s.Health(g, now); ready || depth != 0 {
+		t.Fatal("invalid duplicate receipt did not invalidate backlog")
+	}
+	if s.Snapshot(g, 20, now) {
+		t.Fatal("invalid generation recovered without reconnect")
+	}
+}
