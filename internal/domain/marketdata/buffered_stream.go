@@ -64,7 +64,7 @@ func (s *BufferedStream[T]) Push(g, next uint64, received time.Time, value T) bo
 	if g != s.generation || !s.ready {
 		return false
 	}
-	if !s.healthyBacklog(g, received) {
+	if received.IsZero() || !s.healthyBacklog(g, received) {
 		s.invalidate()
 		return false
 	}
