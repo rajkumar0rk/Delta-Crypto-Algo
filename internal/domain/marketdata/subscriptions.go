@@ -27,6 +27,7 @@ type SubscriptionSet struct {
 	mu       sync.RWMutex
 	max      int
 	items    map[Subscription]struct{}
+	revision uint64
 }
 
 func NewSubscriptionSet(max int) *SubscriptionSet {
@@ -63,6 +64,7 @@ func (s *SubscriptionSet) Add(topic Subscription) error {
 		return ErrSubscriptionLimit
 	}
 	s.items[topic] = struct{}{}
+	s.revision++
 	return nil
 }
 
@@ -81,13 +83,22 @@ func (s *SubscriptionSet) Remove(topic Subscription) bool {
 		return false
 	}
 	delete(s.items, topic)
+	s.revision++
 	return true
 }
 
 // Snapshot returns a sorted detached view suitable for reconnect replay.
 func (s *SubscriptionSet) Snapshot() []Subscription {
+	out, _ := s.SnapshotWithRevision()
+	return out
+}
+
+// SnapshotWithRevision atomically captures desired topics and their revision.
+// A reconnecting transport compares the revision after replay; if it changed,
+// it takes another snapshot before declaring replay caught up.
+func (s *SubscriptionSet) SnapshotWithRevision() ([]Subscription, uint64) {
 	if s == nil {
-		return nil
+		return nil, 0
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -101,7 +112,7 @@ func (s *SubscriptionSet) Snapshot() []Subscription {
 		}
 		return out[i].Channel < out[j].Channel
 	})
-	return out
+	return out, s.revision
 }
 
 // Len reports the current number of desired topics.
