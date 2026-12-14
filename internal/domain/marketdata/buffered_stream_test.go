@@ -215,3 +215,35 @@ func TestBufferedStreamMetricsIncludeQueueOverflow(t *testing.T) {
 		t.Fatalf("unexpected post-recovery metrics: %+v", metrics)
 	}
 }
+
+
+func TestBufferedStreamMaxQueueDepthIsCumulativeAcrossRecovery(t *testing.T) {
+	now := time.Unix(200, 0)
+	s := NewBufferedStream[int](3, time.Second)
+	g, ok := s.Begin()
+	if !ok || !s.Snapshot(g, 1, now) ||
+		!s.Push(g, 2, now, 2) || !s.Push(g, 3, now, 3) {
+		t.Fatal("initial stream setup failed")
+	}
+	if got := s.Metrics().MaxQueueDepth; got != 2 {
+		t.Fatalf("want high-water depth 2, got %d", got)
+	}
+	if _, ok := s.Pop(g, now); !ok {
+		t.Fatal("expected first event")
+	}
+	if !s.Push(g, 4, now, 4) {
+		t.Fatal("expected queue refill")
+	}
+	if got := s.Metrics().MaxQueueDepth; got != 2 {
+		t.Fatalf("high-water depth must not fall after consumption, got %d", got)
+	}
+	s.Disconnect(g)
+	next, ok := s.Begin()
+	if !ok || !s.Snapshot(next, 10, now) || !s.Push(next, 11, now, 11) {
+		t.Fatal("recovery setup failed")
+	}
+	metrics := s.Metrics()
+	if metrics.QueueDepth != 1 || metrics.MaxQueueDepth != 2 {
+		t.Fatalf("current depth and cumulative high-water mark diverged: %+v", metrics)
+	}
+}
