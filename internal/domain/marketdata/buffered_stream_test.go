@@ -247,3 +247,28 @@ func TestBufferedStreamMaxQueueDepthIsCumulativeAcrossRecovery(t *testing.T) {
 		t.Fatalf("current depth and cumulative high-water mark diverged: %+v", metrics)
 	}
 }
+
+
+func TestBufferedStreamSequenceGapMetricIsCumulativeAcrossRecovery(t *testing.T) {
+	now := time.Unix(300, 0)
+	s := NewBufferedStream[int](2, time.Second)
+
+	g, ok := s.Begin()
+	if !ok || !s.Snapshot(g, 10, now) || !s.Push(g, 11, now, 11) {
+		t.Fatal("initial stream setup failed")
+	}
+	if s.Push(g, 13, now, 13) {
+		t.Fatal("sequence gap was accepted")
+	}
+	if got := s.Metrics().SequenceGaps; got != 1 {
+		t.Fatalf("want one sequence gap, got %d", got)
+	}
+
+	next, ok := s.Begin()
+	if !ok || !s.Snapshot(next, 20, now) || !s.Push(next, 21, now, 21) {
+		t.Fatal("recovery setup failed")
+	}
+	if got := s.Metrics().SequenceGaps; got != 1 {
+		t.Fatalf("sequence gap counter reset after reconnect: %d", got)
+	}
+}
