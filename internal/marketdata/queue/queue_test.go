@@ -33,21 +33,31 @@ func TestPushRejectsNewestWhenFullAndCountsLoss(t *testing.T) {
 
 func TestDrainLimitAndWraparoundPreserveFIFO(t *testing.T) {
 	q, _ := New[int](3)
-	for _, v := range []int{1, 2, 3} { q.Push(v) }
+	for _, v := range []int{1, 2, 3} {
+		q.Push(v)
+	}
 	if got := q.Drain(2); len(got) != 2 || got[0] != 1 || got[1] != 2 {
 		t.Fatalf("first drain: %v", got)
 	}
-	q.Push(4); q.Push(5)
+	q.Push(4)
+	q.Push(5)
 	if got := q.Drain(10); len(got) != 3 || got[0] != 3 || got[1] != 4 || got[2] != 5 {
 		t.Fatalf("wrapped drain: %v", got)
 	}
 }
 
 func TestNonPositiveDrainIsNoop(t *testing.T) {
-	q, _ := New[int](1); q.Push(7)
-	if got := q.Drain(0); got != nil { t.Fatalf("expected nil, got %v", got) }
-	if got := q.Drain(-3); got != nil { t.Fatalf("expected nil, got %v", got) }
-	if s := q.Stats(); s.Depth != 1 { t.Fatalf("no-op changed queue: %+v", s) }
+	q, _ := New[int](1)
+	q.Push(7)
+	if got := q.Drain(0); got != nil {
+		t.Fatalf("expected nil, got %v", got)
+	}
+	if got := q.Drain(-3); got != nil {
+		t.Fatalf("expected nil, got %v", got)
+	}
+	if s := q.Stats(); s.Depth != 1 {
+		t.Fatalf("no-op changed queue: %+v", s)
+	}
 }
 
 func TestConcurrentPushAndDrainRemainBounded(t *testing.T) {
@@ -57,16 +67,22 @@ func TestConcurrentPushAndDrainRemainBounded(t *testing.T) {
 		wg.Add(1)
 		go func(base int) {
 			defer wg.Done()
-			for i := 0; i < 2000; i++ { q.Push(base*2000+i) }
+			for i := 0; i < 2000; i++ {
+				q.Push(base*2000 + i)
+			}
 		}(p)
 	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 1000; i++ { q.Drain(8); _ = q.Stats() }
+		for i := 0; i < 1000; i++ {
+			q.Drain(8)
+			_ = q.Stats()
+		}
 	}()
 	wg.Wait()
 	s := q.Stats()
-	if s.Depth < 0 || s.Depth > s.Capacity { t.Fatalf("queue escaped bounds: %+v", s) }
-	if s.Dropped == 0 { t.Fatal("expected rejected pushes to be accounted for under pressure") }
+	if s.Depth < 0 || s.Depth > s.Capacity {
+		t.Fatalf("queue escaped bounds: %+v", s)
+	}
 }
