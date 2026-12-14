@@ -157,3 +157,24 @@ func TestBufferedStreamZeroReceiptInvalidatesBeforeSequenceAdmission(t *testing.
 		t.Fatal("invalid generation recovered without reconnect")
 	}
 }
+
+func TestBufferedStreamCumulativeCounters(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := NewBufferedStream[int](1, time.Second)
+	g, ok := s.Begin()
+	if !ok || !s.Snapshot(g, 5, now) || !s.Push(g, 6, now, 6) {
+		t.Fatal("initial admission failed")
+	}
+	if s.Push(g, 8, now, 8) {
+		t.Fatal("sequence gap accepted")
+	}
+	g, ok = s.Begin()
+	if !ok || !s.Snapshot(g, 20, now) || !s.Push(g, 21, now, 21) {
+		t.Fatal("recovery admission failed")
+	}
+	s.Disconnect(g)
+	snapshots, events, invalidations := s.Counters()
+	if snapshots != 2 || events != 2 || invalidations != 1 {
+		t.Fatalf("unexpected cumulative counters: snapshots=%d events=%d invalidations=%d", snapshots, events, invalidations)
+	}
+}

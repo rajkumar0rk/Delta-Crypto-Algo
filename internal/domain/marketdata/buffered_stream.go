@@ -16,6 +16,9 @@ type BufferedStream[T any] struct {
 	generation uint64
 	maxAge     time.Duration
 	ready      bool
+	acceptedSnapshots uint64
+	acceptedEvents uint64
+	invalidations uint64
 }
 
 type bufferedEvent[T any] struct {
@@ -54,6 +57,7 @@ func (s *BufferedStream[T]) Snapshot(g, last uint64, received time.Time) bool {
 		return false
 	}
 	s.ready = s.sequence.Snapshot(g, last)
+	if s.ready { s.acceptedSnapshots++ }
 	return s.ready
 }
 
@@ -79,6 +83,7 @@ func (s *BufferedStream[T]) Push(g, next uint64, received time.Time, value T) bo
 		s.invalidate()
 		return false
 	}
+	s.acceptedEvents++
 	return true
 }
 
@@ -127,6 +132,7 @@ func (s *BufferedStream[T]) Disconnect(g uint64) {
 }
 
 func (s *BufferedStream[T]) invalidate() {
+	if s.ready { s.invalidations++ }
 	s.ready = false
 	s.sequence.Disconnect(s.generation)
 	s.freshness.Disconnect(s.generation)
@@ -147,4 +153,13 @@ func (s *BufferedStream[T]) Health(g uint64, now time.Time) (ready bool, depth i
 	}
 	depth, _, overflows = s.queue.State()
 	return s.ready, depth, overflows
+}
+
+
+// Counters returns cumulative admission and invalidation diagnostics. These
+// values are operational telemetry only and never imply trading authorization.
+func (s *BufferedStream[T]) Counters() (snapshots, events, invalidations uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.acceptedSnapshots, s.acceptedEvents, s.invalidations
 }
