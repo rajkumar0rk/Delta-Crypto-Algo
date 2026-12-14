@@ -221,3 +221,9 @@
 - PR #46 head `1e29961dc3eafcd7779499b33296074d0ba128be` failed Go formatting while UI passed: https://github.com/rajkumar0rk/Delta-Crypto-Algo/actions/runs/45106026995. The Go job explicitly reported `internal/httpapi/server_security_test.go` from `gofmt -l`; no Go tests were reached.
 - Corrected the `Permissions-Policy` map literal's one-column alignment in commit `95762feb4550c50670ca81fef3eb830a3a463364`; this is a targeted formatting fix, not evidence of successful CI. The latest head must be rechecked after this status commit.
 - Independent review count remains zero; branch governance and native screen-reader/200%-zoom manual acceptance remain external gates. M1 not accepted and no merge authorized until all gates pass. M2 integration remains deferred.
+
+
+## M3 sequence watermark hardening — 2026-12-14
+- Added explicit boolean `Sequence.EstablishSnapshot`: baseline admission now rejects replacement while a stream is ready and rejects recovery baselines below the prior accepted watermark. Existing `Snapshot` remains source-compatible and safely ignores rejected baseline attempts; SessionSequence exposes rejection through its boolean return.
+- Regression coverage checks active-baseline replacement, backwards recovery, monotonic gap recovery and session-level duplicate snapshot admission.
+- Commits: `decb53f429e92c1762defac20c31986d92484969` (implementation), `bb8785dd531718f1620aa40efb260855f68ead71` (tests). Tests and CI not executed in this connector environment; no venue transport/live authorization changed.
