@@ -1,3 +1,11 @@
+## 2026-12-14 — M3 subscription replay convergence
+
+- Added `ReconcileSubscriptions` to replay the detached, deterministic desired-subscription snapshot through an idempotent full-state applier.
+- It rechecks the subscription revision after each pass and repeats when additions/removals race with reconnect replay. A bounded pass limit returns `ErrReplayUnstable`; cancellation and applier failures abort without declaring readiness.
+- Regression tests cover mutation during replay, convergence, continuous churn, applier errors, invalid configuration and detached-snapshot isolation.
+- Commits: [01dcd577](https://github.com/rajkumar0rk/Delta-Crypto-Algo/commit/01dcd57791d428f376aff9744b72b55836352360), [ee9680ff](https://github.com/rajkumar0rk/Delta-Crypto-Algo/commit/ee9680ff11b848d467a39a2b295e121cb7da0efd).
+- Tests/CI not executed in this connector environment. CI workflow only triggers on pushes to main/develop or pull requests; no PR was opened per run scope. No transport adapter, socket, credentials or order behavior changed.
+
 ## 2026-12-08 — M3 backlog freshness
 
 - Queue head inspection is non-consuming and constant-time. Stream admission, delivery and health now reject expired pending data even when the latest receipt is fresh; recovery requires a new generation and snapshot. Regression tests cover health and admission at the exact expiry boundary. No local suite execution or CI verification yet; no live trading changes.
