@@ -178,3 +178,40 @@ func TestBufferedStreamCumulativeCounters(t *testing.T) {
 		t.Fatalf("unexpected cumulative counters: snapshots=%d events=%d invalidations=%d", snapshots, events, invalidations)
 	}
 }
+
+
+func TestBufferedStreamMetricsIncludeQueueOverflow(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := NewBufferedStream[int](1, time.Second)
+	g, ok := s.Begin()
+	if !ok || !s.Snapshot(g, 10, now) || !s.Push(g, 11, now, 11) {
+		t.Fatal("initial admission failed")
+	}
+	if s.Push(g, 12, now, 12) {
+		t.Fatal("overflow event accepted")
+	}
+
+	metrics := s.Metrics()
+	if metrics.AcceptedSnapshots != 1 || metrics.AcceptedEvents != 1 {
+		t.Fatalf("unexpected admission metrics: %+v", metrics)
+	}
+	if metrics.Invalidations != 1 || metrics.QueueOverflows != 1 {
+		t.Fatalf("overflow diagnostics missing: %+v", metrics)
+	}
+	if metrics.QueueDepth != 0 || metrics.Ready {
+		t.Fatalf("overflow did not clear and invalidate stream: %+v", metrics)
+	}
+
+	// Metrics are cumulative across recovery, while queue depth/readiness are
+	// current-generation state.
+	next, ok := s.Begin()
+	if !ok || !s.Snapshot(next, 20, now) || !s.Push(next, 21, now, 21) {
+		t.Fatal("recovery admission failed")
+	}
+	metrics = s.Metrics()
+	if metrics.AcceptedSnapshots != 2 || metrics.AcceptedEvents != 2 ||
+		metrics.Invalidations != 1 || metrics.QueueOverflows != 1 ||
+		metrics.QueueDepth != 1 || !metrics.Ready {
+		t.Fatalf("unexpected post-recovery metrics: %+v", metrics)
+	}
+}

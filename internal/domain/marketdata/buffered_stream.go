@@ -9,21 +9,32 @@ import (
 // lock. A gap, overflow or expiry discards all pending data and requires a
 // new connection generation and validated snapshot. Values must be immutable.
 type BufferedStream[T any] struct {
-	mu         sync.Mutex
-	queue      *Queue[bufferedEvent[T]]
-	sequence   SessionSequence
-	freshness  Freshness
-	generation uint64
-	maxAge     time.Duration
-	ready      bool
+	mu                sync.Mutex
+	queue             *Queue[bufferedEvent[T]]
+	sequence          SessionSequence
+	freshness         Freshness
+	generation        uint64
+	maxAge            time.Duration
+	ready             bool
 	acceptedSnapshots uint64
-	acceptedEvents uint64
-	invalidations uint64
+	acceptedEvents    uint64
+	invalidations     uint64
 }
 
 type bufferedEvent[T any] struct {
 	value    T
 	received time.Time
+}
+
+// StreamMetrics is a point-in-time diagnostic snapshot. It is not a
+// readiness authorization and must never be used to bypass risk controls.
+type StreamMetrics struct {
+	AcceptedSnapshots uint64
+	AcceptedEvents    uint64
+	Invalidations     uint64
+	QueueOverflows    uint64
+	QueueDepth        int
+	Ready             bool
 }
 
 // NewBufferedStream bounds memory and requires a positive freshness budget.
@@ -57,7 +68,9 @@ func (s *BufferedStream[T]) Snapshot(g, last uint64, received time.Time) bool {
 		return false
 	}
 	s.ready = s.sequence.Snapshot(g, last)
-	if s.ready { s.acceptedSnapshots++ }
+	if s.ready {
+		s.acceptedSnapshots++
+	}
 	return s.ready
 }
 
@@ -132,7 +145,9 @@ func (s *BufferedStream[T]) Disconnect(g uint64) {
 }
 
 func (s *BufferedStream[T]) invalidate() {
-	if s.ready { s.invalidations++ }
+	if s.ready {
+		s.invalidations++
+	}
 	s.ready = false
 	s.sequence.Disconnect(s.generation)
 	s.freshness.Disconnect(s.generation)
@@ -155,11 +170,26 @@ func (s *BufferedStream[T]) Health(g uint64, now time.Time) (ready bool, depth i
 	return s.ready, depth, overflows
 }
 
-
 // Counters returns cumulative admission and invalidation diagnostics. These
 // values are operational telemetry only and never imply trading authorization.
 func (s *BufferedStream[T]) Counters() (snapshots, events, invalidations uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.acceptedSnapshots, s.acceptedEvents, s.invalidations
+}
+
+// Metrics returns cumulative stream counters and current bounded-queue state.
+// Queue overflow is reported separately from general stream invalidations.
+func (s *BufferedStream[T]) Metrics() StreamMetrics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	depth, _, overflows := s.queue.State()
+	return StreamMetrics{
+		AcceptedSnapshots: s.acceptedSnapshots,
+		AcceptedEvents:    s.acceptedEvents,
+		Invalidations:     s.invalidations,
+		QueueOverflows:    overflows,
+		QueueDepth:        depth,
+		Ready:             s.ready,
+	}
 }
