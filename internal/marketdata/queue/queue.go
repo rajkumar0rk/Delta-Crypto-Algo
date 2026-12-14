@@ -12,18 +12,20 @@ var ErrInvalidCapacity = errors.New("market-data queue capacity must be positive
 
 // Stats is an instantaneous, internally consistent queue snapshot.
 type Stats struct {
-	Capacity int
-	Depth    int
-	Dropped  uint64
+	Capacity  int
+	Depth     int
+	PeakDepth int
+	Dropped   uint64
 }
 
 // Queue is a bounded FIFO. Push never overwrites unread events.
 type Queue[T any] struct {
-	mu      sync.Mutex
-	buf     []T
-	head    int
-	size    int
-	dropped uint64
+	mu        sync.Mutex
+	buf       []T
+	head      int
+	size      int
+	peakDepth int
+	dropped   uint64
 }
 
 func New[T any](capacity int) (*Queue[T], error) {
@@ -44,6 +46,9 @@ func (q *Queue[T]) Push(value T) bool {
 	tail := (q.head + q.size) % len(q.buf)
 	q.buf[tail] = value
 	q.size++
+	if q.size > q.peakDepth {
+		q.peakDepth = q.size
+	}
 	return true
 }
 
@@ -74,5 +79,5 @@ func (q *Queue[T]) Drain(limit int) []T {
 func (q *Queue[T]) Stats() Stats {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return Stats{Capacity: len(q.buf), Depth: q.size, Dropped: q.dropped}
+	return Stats{Capacity: len(q.buf), Depth: q.size, PeakDepth: q.peakDepth, Dropped: q.dropped}
 }

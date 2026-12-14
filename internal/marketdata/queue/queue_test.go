@@ -60,6 +60,31 @@ func TestNonPositiveDrainIsNoop(t *testing.T) {
 	}
 }
 
+func TestPeakDepthIsMonotonicAcrossDrainAndRefill(t *testing.T) {
+	q, _ := New[int](4)
+	for _, v := range []int{1, 2, 3} {
+		q.Push(v)
+	}
+	if got := q.Stats().PeakDepth; got != 3 {
+		t.Fatalf("peak after initial fill = %d, want 3", got)
+	}
+	q.Drain(3)
+	q.Push(4)
+	q.Push(5)
+	if stats := q.Stats(); stats.Depth != 2 || stats.PeakDepth != 3 {
+		t.Fatalf("peak should survive drain/refill: %+v", stats)
+	}
+	q.Push(6)
+	q.Push(7)
+	if stats := q.Stats(); stats.Depth != 4 || stats.PeakDepth != 4 {
+		t.Fatalf("peak should increase on new high-water mark: %+v", stats)
+	}
+	q.Drain(4)
+	if stats := q.Stats(); stats.Depth != 0 || stats.PeakDepth != 4 {
+		t.Fatalf("drain must not reset lifetime peak: %+v", stats)
+	}
+}
+
 func TestConcurrentPushAndDrainRemainBounded(t *testing.T) {
 	q, _ := New[int](64)
 	var wg sync.WaitGroup
@@ -82,7 +107,7 @@ func TestConcurrentPushAndDrainRemainBounded(t *testing.T) {
 	}()
 	wg.Wait()
 	s := q.Stats()
-	if s.Depth < 0 || s.Depth > s.Capacity {
-		t.Fatalf("queue escaped bounds: %+v", s)
+	if s.Depth < 0 || s.Depth > s.Capacity || s.PeakDepth < s.Depth || s.PeakDepth > s.Capacity {
+		t.Fatalf("queue escaped bounds or peak invariant: %+v", s)
 	}
 }
