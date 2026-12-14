@@ -19,6 +19,7 @@ type BufferedStream[T any] struct {
 	acceptedSnapshots uint64
 	acceptedEvents    uint64
 	invalidations     uint64
+	highWaterMark     int
 }
 
 type bufferedEvent[T any] struct {
@@ -34,6 +35,7 @@ type StreamMetrics struct {
 	Invalidations     uint64
 	QueueOverflows    uint64
 	QueueDepth        int
+	MaxQueueDepth     int
 	Ready             bool
 }
 
@@ -97,6 +99,9 @@ func (s *BufferedStream[T]) Push(g, next uint64, received time.Time, value T) bo
 		return false
 	}
 	s.acceptedEvents++
+	if depth, _, _ := s.queue.State(); depth > s.highWaterMark {
+		s.highWaterMark = depth
+	}
 	return true
 }
 
@@ -190,6 +195,7 @@ func (s *BufferedStream[T]) Metrics() StreamMetrics {
 		Invalidations:     s.invalidations,
 		QueueOverflows:    overflows,
 		QueueDepth:        depth,
+		MaxQueueDepth:     s.highWaterMark,
 		Ready:             s.ready,
 	}
 }
