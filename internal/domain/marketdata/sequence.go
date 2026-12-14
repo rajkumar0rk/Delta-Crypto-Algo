@@ -13,11 +13,24 @@ type Sequence struct {
 }
 
 // Snapshot establishes a baseline after the caller validates a full snapshot.
+// It is retained as a convenience wrapper; rejected baselines leave state
+// unchanged. Prefer EstablishSnapshot when the caller needs rejection feedback.
 func (s *Sequence) Snapshot(last uint64) {
+	_ = s.EstablishSnapshot(last)
+}
+
+// EstablishSnapshot accepts a baseline only while invalidated and never lets
+// a stream's sequence watermark move backwards. Recovery must be monotonic;
+// connection restarts that reset sequence numbers require a new Sequence.
+func (s *Sequence) EstablishSnapshot(last uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ready || last < s.last {
+		return false
+	}
 	s.last = last
 	s.ready = true
+	return true
 }
 
 // Accept admits only the next contiguous sequence. Duplicate or older events
@@ -82,8 +95,7 @@ func (s *SessionSequence) Snapshot(generation, last uint64) bool {
 	if !s.active || generation != s.generation {
 		return false
 	}
-	s.sequence.Snapshot(last)
-	return true
+	return s.sequence.EstablishSnapshot(last)
 }
 
 // Accept rejects late callbacks without modifying the current baseline.
