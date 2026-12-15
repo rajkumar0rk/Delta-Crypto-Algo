@@ -9,7 +9,9 @@ type Sequence struct {
 	mu    sync.Mutex
 	last  uint64
 	ready bool
-	gaps  uint64
+	gaps      uint64
+	duplicates uint64
+	stale      uint64
 }
 
 // Snapshot establishes a baseline after the caller validates a full snapshot.
@@ -38,7 +40,15 @@ func (s *Sequence) EstablishSnapshot(last uint64) bool {
 func (s *Sequence) Accept(next uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.ready || next <= s.last {
+	if !s.ready {
+		return false
+	}
+	if next == s.last {
+		s.duplicates++
+		return false
+	}
+	if next < s.last {
+		s.stale++
 		return false
 	}
 	if next-s.last != 1 {
@@ -55,6 +65,14 @@ func (s *Sequence) Disconnect() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ready = false
+}
+
+// Metrics returns cumulative duplicate, stale and gap diagnostics. These are
+// operational counters only and never imply trading authorization.
+func (s *Sequence) Metrics() (duplicates, stale, gaps uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.duplicates, s.stale, s.gaps
 }
 
 // State returns a consistent diagnostic snapshot, not trading authorization.
