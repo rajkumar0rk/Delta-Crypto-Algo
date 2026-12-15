@@ -124,3 +124,45 @@ func (s *SubscriptionSet) Len() int {
 	defer s.mu.RUnlock()
 	return len(s.items)
 }
+
+
+// ReplaceAll atomically installs a complete desired topic set. Inputs are
+// normalized and deduplicated before admission; invalid or oversized input
+// leaves the current set and revision untouched. A semantic no-op preserves
+// the revision so reconnect replay is not needlessly triggered.
+func (s *SubscriptionSet) ReplaceAll(topics []Subscription) error {
+	if s == nil {
+		return ErrInvalidSubscription
+	}
+	next := make(map[Subscription]struct{}, len(topics))
+	for _, topic := range topics {
+		normalized, err := normalizeSubscription(topic)
+		if err != nil {
+			return err
+		}
+		next[normalized] = struct{}{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(next) > s.max {
+		return ErrSubscriptionLimit
+	}
+	if equalSubscriptions(s.items, next) {
+		return nil
+	}
+	s.items = next
+	s.revision++
+	return nil
+}
+
+func equalSubscriptions(a, b map[Subscription]struct{}) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for topic := range a {
+		if _, ok := b[topic]; !ok {
+			return false
+		}
+	}
+	return true
+}
