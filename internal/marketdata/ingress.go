@@ -16,7 +16,6 @@ var (
 	ErrClosed = errors.New("market data ingress is closed")
 )
 
-// Event is a normalized feed payload. Payload is copied on admission and drain.
 type Event struct {
 	Epoch uint64
 	Sequence uint64
@@ -35,8 +34,6 @@ type Stats struct {
 	Closed bool
 }
 
-// Ingress owns a single ordered stream. A gap or overflow blocks admission until
-// a strictly newer authoritative snapshot is installed.
 type Ingress struct {
 	mu sync.Mutex
 	queue []Event
@@ -50,8 +47,17 @@ type Ingress struct {
 }
 
 func NewIngress(capacity int) (*Ingress, error) {
-	if capacity <= 0 { return nil, errors.New("capacity must be positive") }
+	if capacity <= 0 {
+		return nil, errors.New("capacity must be positive")
+	}
 	return &Ingress{queue: make([]Event, 0, capacity), capacity: capacity}, nil
+}
+
+func (g *Ingress) clearQueue() {
+	for i := range g.queue {
+		g.queue[i] = Event{}
+	}
+	g.queue = g.queue[:0]
 }
 
 // InstallSnapshot establishes the next expected sequence. A newer epoch is
@@ -59,51 +65,73 @@ func NewIngress(capacity int) (*Ingress, error) {
 func (g *Ingress) InstallSnapshot(epoch, sequence uint64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed { return ErrClosed }
-	if epoch == 0 { return ErrStaleEpoch }
-	if g.initialized && epoch <= g.epoch { return ErrStaleEpoch }
+	if g.closed {
+		return ErrClosed
+	}
+	if epoch == 0 || (g.initialized && epoch <= g.epoch) {
+		return ErrStaleEpoch
+	}
 	g.epoch, g.last, g.initialized = epoch, sequence, true
 	g.desynchronized = false
-	g.queue = g.queue[:0]
+	g.clearQueue()
 	return nil
 }
 
 func (g *Ingress) Push(event Event) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed { return ErrClosed }
-	if !g.initialized { return ErrNotInitialized }
-	if g.desynchronized { return ErrDesynchronized }
-	if event.Epoch != g.epoch { return ErrStaleEpoch }
+	if g.closed {
+		return ErrClosed
+	}
+	if !g.initialized {
+		return ErrNotInitialized
+	}
+	if g.desynchronized {
+		return ErrDesynchronized
+	}
+	if event.Epoch != g.epoch {
+		return ErrStaleEpoch
+	}
 	if event.Sequence <= g.last {
 		g.stats.Duplicates++
 		return ErrInvalidEvent
 	}
-	if event.Sequence != g.last+1 {
+	if g.last == ^uint64(0) || event.Sequence != g.last+1 {
 		g.stats.Gaps++
 		g.desynchronized = true
+		g.clearQueue()
 		return ErrSequenceGap
 	}
 	if len(g.queue) == g.capacity {
 		g.stats.Overflows++
 		g.desynchronized = true
+		g.clearQueue()
 		return ErrQueueFull
 	}
-	g.queue = append(g.queue, Event{Epoch:event.Epoch, Sequence:event.Sequence, Payload:append([]byte(nil), event.Payload...)})
+	g.queue = append(g.queue, Event{
+		Epoch: event.Epoch, Sequence: event.Sequence,
+		Payload: append([]byte(nil), event.Payload...),
+	})
 	g.last = event.Sequence
 	g.stats.Accepted++
 	return nil
 }
 
+// Drain never exposes queued deltas after a gap or overflow. A newer
+// authoritative snapshot is required before any subsequent event can be read.
 func (g *Ingress) Drain(max int) []Event {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if max <= 0 || len(g.queue) == 0 { return nil }
-	if max > len(g.queue) { max = len(g.queue) }
+	if g.closed || g.desynchronized || max <= 0 || len(g.queue) == 0 {
+		return nil
+	}
+	if max > len(g.queue) {
+		max = len(g.queue)
+	}
 	out := make([]Event, max)
 	for i := 0; i < max; i++ {
 		e := g.queue[i]
-		out[i] = Event{Epoch:e.Epoch, Sequence:e.Sequence, Payload:append([]byte(nil), e.Payload...)}
+		out[i] = Event{Epoch: e.Epoch, Sequence: e.Sequence, Payload: append([]byte(nil), e.Payload...)}
 		g.queue[i] = Event{}
 	}
 	g.queue = g.queue[max:]
@@ -122,8 +150,10 @@ func (g *Ingress) Stats() Stats {
 func (g *Ingress) Close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed { return }
-	for i := range g.queue { g.queue[i] = Event{} }
+	if g.closed {
+		return
+	}
+	g.clearQueue()
 	g.queue = nil
 	g.closed = true
 }
