@@ -146,3 +146,52 @@ func TestSubscriptionSetSnapshotRevisionTracksEffectiveChanges(t *testing.T) {
 		t.Fatalf("no-op removal changed revision: before=%d after=%d", afterRemove, noOpRevision)
 	}
 }
+
+
+func TestSubscriptionSetReplaceAllIsAtomicNormalizedAndRevisioned(t *testing.T) {
+	set := NewSubscriptionSet(2)
+	old := Subscription{Channel: "ticker", Symbol: "BTCUSD"}
+	if err := set.Add(old); err != nil { t.Fatal(err) }
+	_, before := set.SnapshotWithRevision()
+
+	// Deduplication and normalization happen before the bounded admission.
+	input := []Subscription{
+		{Channel: " trades ", Symbol: " ETHUSD "},
+		{Channel: "trades", Symbol: "ETHUSD"},
+	}
+	if err := set.ReplaceAll(input); err != nil { t.Fatal(err) }
+	got, after := set.SnapshotWithRevision()
+	want := []Subscription{{Channel: "trades", Symbol: "ETHUSD"}}
+	if !reflect.DeepEqual(got, want) || after != before+1 {
+		t.Fatalf("got=%#v revision=%d, want=%#v revision=%d", got, after, want, before+1)
+	}
+
+	// Equivalent replacement must not churn the revision.
+	if err := set.ReplaceAll([]Subscription{{Channel: "trades", Symbol: "ETHUSD"}}); err != nil { t.Fatal(err) }
+	_, unchanged := set.SnapshotWithRevision()
+	if unchanged != after { t.Fatalf("semantic no-op advanced revision: %d -> %d", after, unchanged) }
+}
+
+func TestSubscriptionSetReplaceAllRejectsInvalidOrOversizedWithoutMutation(t *testing.T) {
+	set := NewSubscriptionSet(2)
+	seed := []Subscription{{Channel: "ticker", Symbol: "BTCUSD"}}
+	if err := set.ReplaceAll(seed); err != nil { t.Fatal(err) }
+	before, revision := set.SnapshotWithRevision()
+
+	cases := [][]Subscription{
+		{{Channel: "ticker", Symbol: "ETHUSD"}, {}},
+		{{Channel: "ticker", Symbol: "ETHUSD"}, {Channel: "trades", Symbol: "ETHUSD"}, {Channel: "book", Symbol: "ETHUSD"}},
+	}
+	for i, input := range cases {
+		err := set.ReplaceAll(input)
+		if i == 0 && !errors.Is(err, ErrInvalidSubscription) { t.Fatalf("invalid input error=%v", err) }
+		if i == 1 && !errors.Is(err, ErrSubscriptionLimit) { t.Fatalf("oversize input error=%v", err) }
+		got, gotRevision := set.SnapshotWithRevision()
+		if !reflect.DeepEqual(got, before) || gotRevision != revision {
+			t.Fatalf("failed replacement mutated state: %#v revision=%d", got, gotRevision)
+		}
+	}
+	if (*SubscriptionSet)(nil).ReplaceAll(seed) == nil {
+		t.Fatal("nil receiver must fail closed")
+	}
+}
