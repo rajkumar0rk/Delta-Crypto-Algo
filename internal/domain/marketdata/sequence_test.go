@@ -77,3 +77,33 @@ func TestSessionSequenceGenerationExhaustion(t *testing.T) {
 	if generation, ok := s.Begin(); ok || generation != 0 { t.Fatal("generation wrapped") }
 	if s.Snapshot(last, 20) || s.Accept(last, 11) { t.Fatal("exhausted generation admitted") }
 }
+
+func TestSequenceCountsDuplicateStaleAndGapSeparately(t *testing.T) {
+	var s Sequence
+	if !s.EstablishSnapshot(10) {
+		t.Fatal("snapshot rejected")
+	}
+	if !s.Accept(11) {
+		t.Fatal("contiguous event rejected")
+	}
+	if s.Accept(11) {
+		t.Fatal("duplicate event accepted")
+	}
+	if s.Accept(10) {
+		t.Fatal("stale event accepted")
+	}
+	if s.Accept(13) {
+		t.Fatal("gap event accepted")
+	}
+	duplicates, stale, gaps := s.Metrics()
+	if duplicates != 1 || stale != 1 || gaps != 1 {
+		t.Fatalf("metrics duplicates=%d stale=%d gaps=%d", duplicates, stale, gaps)
+	}
+	if !s.EstablishSnapshot(11) || !s.Accept(12) {
+		t.Fatal("snapshot recovery failed")
+	}
+	duplicates, stale, gaps = s.Metrics()
+	if duplicates != 1 || stale != 1 || gaps != 1 {
+		t.Fatalf("counters reset during recovery: %d %d %d", duplicates, stale, gaps)
+	}
+}
