@@ -48,9 +48,7 @@ func normalize(s Subscription) (Subscription, error) {
 		return Subscription{}, fmt.Errorf("%w: %q", ErrInvalidChannel, s.Channel)
 	}
 	s.Symbol = strings.ToUpper(strings.TrimSpace(s.Symbol))
-	if len(s.Symbol) == 0 || len(s.Symbol) > 32 {
-		return Subscription{}, ErrInvalidSymbol
-	}
+	if len(s.Symbol) == 0 || len(s.Symbol) > 32 { return Subscription{}, ErrInvalidSymbol }
 	for _, r := range s.Symbol {
 		if !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
 			return Subscription{}, ErrInvalidSymbol
@@ -68,7 +66,7 @@ func (r *Registry) Replace(desired []Subscription) error {
 	for _, raw := range desired {
 		s, err := normalize(raw)
 		if err != nil { return err }
-		next[key(s)] = s // duplicates are idempotent
+		next[key(s)] = s
 	}
 	if len(next) > r.limit { return ErrCapacity }
 	r.mu.Lock()
