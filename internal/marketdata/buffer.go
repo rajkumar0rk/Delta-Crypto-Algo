@@ -29,6 +29,7 @@ type Buffer[T any] struct {
 	last uint64
 	initialized bool
 	closed bool
+	desynced bool
 	dropped uint64
 	gaps uint64
 	duplicates uint64
@@ -40,6 +41,7 @@ type Stats struct {
 	LastSequence uint64
 	Initialized bool
 	Closed bool
+	Desynced bool
 	Dropped uint64
 	Gaps uint64
 	Duplicates uint64
@@ -56,12 +58,13 @@ func (b *Buffer[T]) Push(event Event[T]) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed { return ErrClosed }
+	if b.desynced { return ErrSequenceGap }
 	if event.Sequence == 0 { b.dropped++; return ErrSequenceGap }
 	if b.initialized {
 		if event.Sequence <= b.last { b.duplicates++; return ErrDuplicate }
 		if event.Sequence != b.last+1 { b.gaps++; return ErrSequenceGap }
 	}
-	if len(b.items)-b.head >= b.capacity { b.dropped++; return nil }
+	if len(b.items)-b.head >= b.capacity { b.dropped++; b.desynced = true; return ErrSequenceGap }
 	b.items = append(b.items, event)
 	b.last = event.Sequence
 	b.initialized = true
@@ -96,6 +99,22 @@ func (b *Buffer[T]) Stats() Stats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return Stats{Depth: len(b.items)-b.head, Capacity: b.capacity, LastSequence: b.last,
-		Initialized: b.initialized, Closed: b.closed, Dropped: b.dropped,
+		Initialized: b.initialized, Closed: b.closed, Desynced: b.desynced, Dropped: b.dropped,
 		Gaps: b.gaps, Duplicates: b.duplicates}
+}
+
+
+// ResetBaseline establishes a new trusted sequence baseline after the caller
+// has obtained and validated an authoritative snapshot. It is allowed only
+// after queued events have been drained; it never discards pending data.
+func (b *Buffer[T]) ResetBaseline(sequence uint64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed { return ErrClosed }
+	if len(b.items)-b.head != 0 { return errors.New("cannot reset sequence with queued events") }
+	if sequence == 0 { return errors.New("baseline sequence must be positive") }
+	b.last = sequence
+	b.initialized = true
+	b.desynced = false
+	return nil
 }
