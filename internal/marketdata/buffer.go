@@ -11,6 +11,8 @@ var (
 	ErrClosed = errors.New("market data buffer is closed")
 	ErrSequenceGap = errors.New("market data sequence gap")
 	ErrDuplicate = errors.New("duplicate or out-of-order market data sequence")
+	ErrPendingEvents = errors.New("cannot reset sequence with queued events")
+	ErrInvalidBaseline = errors.New("baseline sequence must be positive")
 )
 
 // Event is an exchange event with a monotonically increasing sequence number.
@@ -19,8 +21,8 @@ type Event[T any] struct {
 	Value T
 }
 
-// Buffer is a bounded FIFO. It rejects gaps and non-increasing sequences rather
-// than silently allowing a discontinuous stream into downstream consumers.
+// Buffer is a bounded FIFO. Sequence discontinuities and overflow latch the
+// stream into a desynchronized state until an authoritative baseline is set.
 type Buffer[T any] struct {
 	mu sync.Mutex
 	items []Event[T]
@@ -31,18 +33,22 @@ type Buffer[T any] struct {
 	closed bool
 	desynced bool
 	dropped uint64
+	overflows uint64
 	gaps uint64
 	duplicates uint64
+	peakDepth int
 }
 
 type Stats struct {
 	Depth int
 	Capacity int
+	PeakDepth int
 	LastSequence uint64
 	Initialized bool
 	Closed bool
 	Desynced bool
 	Dropped uint64
+	Overflows uint64
 	Gaps uint64
 	Duplicates uint64
 }
@@ -52,26 +58,40 @@ func NewBuffer[T any](capacity int) (*Buffer[T], error) {
 	return &Buffer[T]{items: make([]Event[T], 0, capacity), capacity: capacity}, nil
 }
 
-// Push accepts only the next contiguous sequence. On overflow it drops the
-// incoming event and increments Dropped; existing queued events are preserved.
+// Push accepts only the next contiguous sequence. Rejected gaps and overflow
+// latch desynchronization; no later event is accepted until ResetBaseline.
 func (b *Buffer[T]) Push(event Event[T]) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed { return ErrClosed }
 	if b.desynced { return ErrSequenceGap }
-	if event.Sequence == 0 { b.dropped++; return ErrSequenceGap }
+	if event.Sequence == 0 {
+		b.gaps++
+		b.desynced = true
+		return ErrSequenceGap
+	}
 	if b.initialized {
 		if event.Sequence <= b.last { b.duplicates++; return ErrDuplicate }
-		if event.Sequence != b.last+1 { b.gaps++; return ErrSequenceGap }
+		if event.Sequence != b.last+1 {
+			b.gaps++
+			b.desynced = true
+			return ErrSequenceGap
+		}
 	}
-	if len(b.items)-b.head >= b.capacity { b.dropped++; b.desynced = true; return ErrSequenceGap }
+	if len(b.items)-b.head >= b.capacity {
+		b.dropped++
+		b.overflows++
+		b.desynced = true
+		return ErrSequenceGap
+	}
 	b.items = append(b.items, event)
 	b.last = event.Sequence
 	b.initialized = true
+	if depth := len(b.items)-b.head; depth > b.peakDepth { b.peakDepth = depth }
 	return nil
 }
 
-// Drain removes at most limit events in FIFO order. A non-positive limit is a no-op.
+// Drain removes at most limit events in FIFO order and clears retained references.
 func (b *Buffer[T]) Drain(limit int) []Event[T] {
 	if limit <= 0 { return nil }
 	b.mu.Lock()
@@ -98,21 +118,20 @@ func (b *Buffer[T]) Close() {
 func (b *Buffer[T]) Stats() Stats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Stats{Depth: len(b.items)-b.head, Capacity: b.capacity, LastSequence: b.last,
-		Initialized: b.initialized, Closed: b.closed, Desynced: b.desynced, Dropped: b.dropped,
+	return Stats{Depth: len(b.items)-b.head, Capacity: b.capacity, PeakDepth: b.peakDepth,
+		LastSequence: b.last, Initialized: b.initialized, Closed: b.closed,
+		Desynced: b.desynced, Dropped: b.dropped, Overflows: b.overflows,
 		Gaps: b.gaps, Duplicates: b.duplicates}
 }
 
-
-// ResetBaseline establishes a new trusted sequence baseline after the caller
-// has obtained and validated an authoritative snapshot. It is allowed only
-// after queued events have been drained; it never discards pending data.
+// ResetBaseline establishes a trusted sequence after the caller has validated
+// an authoritative snapshot. Pending events are never silently discarded.
 func (b *Buffer[T]) ResetBaseline(sequence uint64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed { return ErrClosed }
-	if len(b.items)-b.head != 0 { return errors.New("cannot reset sequence with queued events") }
-	if sequence == 0 { return errors.New("baseline sequence must be positive") }
+	if len(b.items)-b.head != 0 { return ErrPendingEvents }
+	if sequence == 0 { return ErrInvalidBaseline }
 	b.last = sequence
 	b.initialized = true
 	b.desynced = false

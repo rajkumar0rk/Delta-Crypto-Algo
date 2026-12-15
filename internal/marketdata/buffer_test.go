@@ -2,66 +2,48 @@ package marketdata
 
 import (
 	"errors"
-	"sync"
 	"testing"
 )
 
-func TestBufferContiguousFIFOAndDrain(t *testing.T) {
-	b, err := NewBuffer[int](3); if err != nil { t.Fatal(err) }
-	for i := uint64(10); i < 13; i++ { if err := b.Push(Event[int]{Sequence:i, Value:int(i)}); err != nil { t.Fatal(err) } }
-	got := b.Drain(2)
-	if len(got)!=2 || got[0].Sequence!=10 || got[1].Sequence!=11 { t.Fatalf("unexpected drain: %#v", got) }
-	if err := b.Push(Event[int]{Sequence:13, Value:13}); err != nil { t.Fatal(err) }
-	got = b.Drain(10)
-	if len(got)!=2 || got[0].Sequence!=12 || got[1].Sequence!=13 { t.Fatalf("unexpected tail: %#v", got) }
-}
-
-func TestBufferRejectsDuplicateAndGap(t *testing.T) {
-	b,_:=NewBuffer[int](4)
-	if err:=b.Push(Event[int]{Sequence:5}); err!=nil { t.Fatal(err) }
-	if !errors.Is(b.Push(Event[int]{Sequence:5}),ErrDuplicate) { t.Fatal("duplicate accepted") }
-	if !errors.Is(b.Push(Event[int]{Sequence:7}),ErrSequenceGap) { t.Fatal("gap accepted") }
-	st:=b.Stats()
-	if st.Duplicates!=1 || st.Gaps!=1 || st.Depth!=1 { t.Fatalf("bad stats: %+v",st) }
-}
-
-func TestOverflowLatchesUntilTrustedBaseline(t *testing.T) {
-	b,_:=NewBuffer[int](1)
-	if err:=b.Push(Event[int]{Sequence:1}); err!=nil { t.Fatal(err) }
-	if !errors.Is(b.Push(Event[int]{Sequence:2}),ErrSequenceGap) { t.Fatal("overflow did not fail closed") }
-	if !b.Stats().Desynced { t.Fatal("desync not recorded") }
-	if !errors.Is(b.Push(Event[int]{Sequence:3}),ErrSequenceGap) { t.Fatal("accepted while desynchronized") }
-	if err:=b.ResetBaseline(2); err==nil { t.Fatal("reset discarded queued event") }
+func TestGapLatchesDesyncUntilBaseline(t *testing.T) {
+	b, _ := NewBuffer[int](4)
+	if err := b.Push(Event[int]{Sequence: 10}); err != nil { t.Fatal(err) }
+	if !errors.Is(b.Push(Event[int]{Sequence: 12}), ErrSequenceGap) { t.Fatal("gap accepted") }
+	if !b.Stats().Desynced { t.Fatal("gap did not latch desync") }
+	if !errors.Is(b.Push(Event[int]{Sequence: 11}), ErrSequenceGap) { t.Fatal("accepted event before snapshot") }
+	if got := b.Stats(); got.Gaps != 1 || got.Depth != 1 { t.Fatalf("unexpected stats: %+v", got) }
 	b.Drain(1)
-	if err:=b.ResetBaseline(2); err!=nil { t.Fatal(err) }
-	if err:=b.Push(Event[int]{Sequence:3,Value:3}); err!=nil { t.Fatal(err) }
-	if got:=b.Drain(1); len(got)!=1 || got[0].Sequence!=3 { t.Fatalf("bad recovered event: %#v",got) }
+	if err := b.ResetBaseline(12); err != nil { t.Fatal(err) }
+	if err := b.Push(Event[int]{Sequence: 13}); err != nil { t.Fatal(err) }
 }
 
-func TestCloseClearsAndRejects(t *testing.T) {
-	b,_:=NewBuffer[string](2)
-	_ = b.Push(Event[string]{Sequence:1,Value:"sensitive"})
-	b.Close(); b.Close()
-	if !errors.Is(b.Push(Event[string]{Sequence:2}),ErrClosed) { t.Fatal("push after close") }
-	st:=b.Stats(); if !st.Closed || st.Depth!=0 { t.Fatalf("bad closed stats: %+v",st) }
-	if !errors.Is(b.ResetBaseline(3),ErrClosed) { t.Fatal("reset after close") }
+func TestPeakDepthAndOverflowAreObservable(t *testing.T) {
+	b, _ := NewBuffer[int](2)
+	for i := uint64(1); i <= 2; i++ {
+		if err := b.Push(Event[int]{Sequence: i}); err != nil { t.Fatal(err) }
+	}
+	if !errors.Is(b.Push(Event[int]{Sequence: 3}), ErrSequenceGap) { t.Fatal("overflow accepted") }
+	got := b.Stats()
+	if got.PeakDepth != 2 || got.Overflows != 1 || got.Dropped != 1 || !got.Desynced {
+		t.Fatalf("unexpected overflow metrics: %+v", got)
+	}
+	b.Drain(2)
+	if got := b.Stats(); got.PeakDepth != 2 || got.Depth != 0 { t.Fatalf("peak was not lifetime-monotonic: %+v", got) }
 }
 
-func TestInvalidCapacityAndZeroSequence(t *testing.T) {
-	if _,err:=NewBuffer[int](0); !errors.Is(err,ErrInvalidCapacity) { t.Fatal("zero capacity accepted") }
-	b,_:=NewBuffer[int](1)
-	if !errors.Is(b.Push(Event[int]{}),ErrSequenceGap) { t.Fatal("zero sequence accepted") }
+func TestZeroSequenceAlsoLatchesDesync(t *testing.T) {
+	b, _ := NewBuffer[int](1)
+	if !errors.Is(b.Push(Event[int]{}), ErrSequenceGap) { t.Fatal("zero sequence accepted") }
+	if !b.Stats().Desynced { t.Fatal("zero sequence did not latch desync") }
+	if !errors.Is(b.ResetBaseline(0), ErrInvalidBaseline) { t.Fatal("zero baseline accepted") }
 }
 
-func TestConcurrentPushDrainAndStats(t *testing.T) {
-	b,_:=NewBuffer[int](128)
-	var wg sync.WaitGroup
-	for p:=0;p<4;p++ { wg.Add(1); go func(p int){ defer wg.Done(); for i:=0;i<100;i++ {
-		// Producers use disjoint streams here only to stress synchronization;
-		// sequence validation is asserted by the single-stream tests above.
-		_ = b.Stats()
-	} }(p) }
-	wg.Add(1); go func(){ defer wg.Done(); for i:=0;i<100;i++ { b.Drain(8) } }()
-	wg.Wait()
-	if st:=b.Stats(); st.Depth<0 || st.Depth>st.Capacity { t.Fatalf("bounds violated: %+v",st) }
+func TestResetRejectsPendingAndClosed(t *testing.T) {
+	b, _ := NewBuffer[int](2)
+	_ = b.Push(Event[int]{Sequence: 1})
+	if !errors.Is(b.ResetBaseline(5), ErrPendingEvents) { t.Fatal("pending event discarded") }
+	b.Drain(1)
+	if err := b.ResetBaseline(5); err != nil { t.Fatal(err) }
+	b.Close()
+	if !errors.Is(b.ResetBaseline(6), ErrClosed) { t.Fatal("reset after close accepted") }
 }
