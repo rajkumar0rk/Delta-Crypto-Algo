@@ -21,3 +21,10 @@ metrics expose depth and cumulative overflow count. The caller must stop the
 old generation and recover a snapshot before resetting; transport integration
 is pending. Regression tests cover FIFO wrap, overflow, reset and invalid
 capacity. No UI or trading permission changes. CI execution pending.
+
+
+Sequence observability also separates rejected duplicate events, stale/out-of-order
+events and forward gaps. These cumulative counters survive snapshot recovery and
+are exposed through the stream's diagnostic metrics; they are not readiness or
+trading authorization signals. Regression tests assert each category and counter
+persistence across recovery.
