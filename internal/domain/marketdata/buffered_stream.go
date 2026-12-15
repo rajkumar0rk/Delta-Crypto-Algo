@@ -35,6 +35,8 @@ type StreamMetrics struct {
 	Invalidations     uint64
 	QueueOverflows    uint64
 	SequenceGaps      uint64
+	SequenceDuplicates uint64
+	SequenceStaleEvents uint64
 	QueueDepth        int
 	MaxQueueDepth     int
 	Ready             bool
@@ -191,12 +193,15 @@ func (s *BufferedStream[T]) Metrics() StreamMetrics {
 	defer s.mu.Unlock()
 	depth, _, overflows := s.queue.State()
 	_, _, _, gaps := s.sequence.State()
+	duplicates, stale, _ := s.sequence.Metrics()
 	return StreamMetrics{
 		AcceptedSnapshots: s.acceptedSnapshots,
 		AcceptedEvents:    s.acceptedEvents,
 		Invalidations:     s.invalidations,
 		QueueOverflows:    overflows,
 		SequenceGaps:      gaps,
+		SequenceDuplicates: duplicates,
+		SequenceStaleEvents: stale,
 		QueueDepth:        depth,
 		MaxQueueDepth:     s.highWaterMark,
 		Ready:             s.ready,
