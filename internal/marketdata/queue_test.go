@@ -50,3 +50,25 @@ func TestQueueConcurrentPushDrainMaintainsBounds(t *testing.T) {
 	depth, capacity, _, _ := q.Stats()
 	if depth < 0 || depth > capacity { t.Fatalf("invalid bounds: %d/%d", depth, capacity) }
 }
+
+func TestQueueDiscardInvalidatesWrappedBufferAtomically(t *testing.T) {
+	q, err := NewQueue[*int](4)
+	if err != nil { t.Fatal(err) }
+	a, b, c, d, e := 1, 2, 3, 4, 5
+	for _, v := range []*int{&a, &b, &c} {
+		if err := q.Push(v); err != nil { t.Fatal(err) }
+	}
+	if got := q.Drain(1); len(got) != 1 || *got[0] != 1 { t.Fatalf("drain=%v", got) }
+	for _, v := range []*int{&d, &e} {
+		if err := q.Push(v); err != nil { t.Fatal(err) }
+	}
+	if got := q.Discard(); got != 4 { t.Fatalf("discarded=%d, want 4", got) }
+	if got := q.Discard(); got != 0 { t.Fatalf("second discard=%d, want 0", got) }
+	for i, slot := range q.buf {
+		if slot != nil { t.Fatalf("slot %d retained invalidated pointer", i) }
+	}
+	depth, capacity, dropped, closed := q.Stats()
+	if depth != 0 || capacity != 4 || dropped != 0 || closed { t.Fatalf("stats=%d/%d dropped=%d closed=%v", depth, capacity, dropped, closed) }
+	if err := q.Push(&a); err != nil { t.Fatalf("discard closed queue: %v", err) }
+	if got := q.Drain(1); len(got) != 1 || *got[0] != 1 { t.Fatalf("post-discard drain=%v", got) }
+}
