@@ -68,6 +68,23 @@ func (q *Queue[T]) Drain(limit int) []T {
 	return out
 }
 
+// Discard atomically removes every queued item and clears references. It is
+// intended for invalidating buffered deltas after a sequence gap or feed reset.
+// It does not close the queue and does not count intentional invalidation as
+// overflow loss. The returned count is the number of items invalidated.
+func (q *Queue[T]) Discard() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	count := q.size
+	var zero T
+	for i := 0; i < count; i++ {
+		q.buf[(q.head+i)%len(q.buf)] = zero
+	}
+	q.head = 0
+	q.size = 0
+	return count
+}
+
 // Close prevents future pushes. Buffered values remain drainable.
 func (q *Queue[T]) Close() {
 	q.mu.Lock()
