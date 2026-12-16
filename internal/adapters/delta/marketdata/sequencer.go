@@ -32,7 +32,10 @@ func (s *Sequencer) Admit(sequence uint64) error {
 	defer s.mu.Unlock()
 
 	if !s.ready {
-		return ErrUninitialized
+		if s.last == 0 {
+			return ErrUninitialized
+		}
+		return ErrDesynchronized
 	}
 	if sequence == s.last {
 		return ErrDuplicate
