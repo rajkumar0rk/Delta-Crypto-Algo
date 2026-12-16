@@ -8,15 +8,15 @@ import (
 )
 
 var (
-	ErrFull   = errors.New("market data queue is full")
+	ErrFull = errors.New("market data queue is full")
 	ErrClosed = errors.New("market data queue is closed")
 )
 
 // Event is an owned copy of a normalized market-data message.
 type Event struct {
-	Venue   string
+	Venue string
 	Channel string
-	Symbol  string
+	Symbol string
 	Sequence uint64
 	Payload []byte
 }
@@ -35,7 +35,7 @@ type Queue struct {
 	head int
 	size int
 	closed bool
-	notify chan struct{}
+	changed chan struct{}
 	accepted uint64
 	delivered uint64
 	rejectedFull uint64
@@ -51,34 +51,34 @@ type QueueStats struct {
 }
 
 func NewQueue(capacity int) (*Queue, error) {
-	if capacity < 1 {
-		return nil, errors.New("queue capacity must be positive")
-	}
-	return &Queue{items: make([]Event, capacity), notify: make(chan struct{}, 1)}, nil
+	if capacity < 1 { return nil, errors.New("queue capacity must be positive") }
+	return &Queue{items: make([]Event, capacity), changed: make(chan struct{})}, nil
+}
+
+// signalLocked broadcasts a state change to every waiting consumer.
+func (q *Queue) signalLocked() {
+	close(q.changed)
+	q.changed = make(chan struct{})
 }
 
 // Publish never waits for capacity. The event is copied before ownership transfers.
 func (q *Queue) Publish(event Event) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.closed {
-		return ErrClosed
-	}
-	if q.size == len(q.items) {
-		q.rejectedFull++
-		return ErrFull
-	}
+	if q.closed { return ErrClosed }
+	if q.size == len(q.items) { q.rejectedFull++; return ErrFull }
 	index := (q.head + q.size) % len(q.items)
 	q.items[index] = event.Clone()
 	q.size++
 	q.accepted++
-	select { case q.notify <- struct{}{}: default: }
+	q.signalLocked()
 	return nil
 }
 
 // Next returns the oldest accepted event, waiting until one arrives, the queue
 // is closed and drained, or the caller's context is canceled.
 func (q *Queue) Next(ctx context.Context) (Event, error) {
+	if ctx == nil { return Event{}, errors.New("context must not be nil") }
 	for {
 		q.mu.Lock()
 		if q.size > 0 {
@@ -87,34 +87,32 @@ func (q *Queue) Next(ctx context.Context) (Event, error) {
 			q.head = (q.head + 1) % len(q.items)
 			q.size--
 			q.delivered++
+			q.signalLocked()
 			q.mu.Unlock()
 			return event, nil
 		}
-		if q.closed {
-			q.mu.Unlock()
-			return Event{}, ErrClosed
-		}
+		if q.closed { q.mu.Unlock(); return Event{}, ErrClosed }
+		changed := q.changed
 		q.mu.Unlock()
 		select {
-		case <-ctx.Done():
-			return Event{}, ctx.Err()
-		case <-q.notify:
+		case <-ctx.Done(): return Event{}, ctx.Err()
+		case <-changed:
 		}
 	}
 }
 
-// Close is idempotent and wakes blocked consumers. Pending events remain readable.
+// Close is idempotent and wakes all blocked consumers. Pending events remain readable.
 func (q *Queue) Close() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed { return }
 	q.closed = true
-	select { case q.notify <- struct{}{}: default: }
+	q.signalLocked()
 }
 
 func (q *Queue) Stats() QueueStats {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return QueueStats{Capacity: len(q.items), Depth: q.size, Accepted: q.accepted,
-		Delivered: q.delivered, RejectedFull: q.rejectedFull, Closed: q.closed}
+	return QueueStats{Capacity:len(q.items), Depth:q.size, Accepted:q.accepted,
+		Delivered:q.delivered, RejectedFull:q.rejectedFull, Closed:q.closed}
 }
