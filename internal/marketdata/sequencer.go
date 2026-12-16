@@ -120,6 +120,7 @@ func (s *Sequencer) Push(event Event) Outcome {
 	if event.Epoch != state.Epoch {
 		state.Desynchronized = true
 		state.Dropped++
+		s.discardStreamLocked(event.Stream)
 		return Desynchronized
 	}
 	if event.Sequence <= state.LastSequence {
@@ -134,11 +135,13 @@ func (s *Sequencer) Push(event Event) Outcome {
 		state.Gaps++
 		state.Desynchronized = true
 		state.Dropped++
+		s.discardStreamLocked(event.Stream)
 		return Gap
 	}
 	if len(s.queue) >= s.capacity {
 		state.Dropped++
 		state.Desynchronized = true
+		s.discardStreamLocked(event.Stream)
 		return Overflow
 	}
 
@@ -193,4 +196,21 @@ func (s *Sequencer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return fmt.Sprintf("marketdata sequencer: streams=%d queued=%d/%d", len(s.streams), len(s.queue), s.capacity)
+}
+
+// discardStreamLocked invalidates queued deltas for a stream whose continuity
+// can no longer be trusted. It preserves the relative order of other streams.
+func (s *Sequencer) discardStreamLocked(stream string) {
+	kept := s.queue[:0]
+	for i := range s.queue {
+		if s.queue[i].Stream == stream {
+			s.queue[i] = Event{}
+			continue
+		}
+		kept = append(kept, s.queue[i])
+	}
+	for i := len(kept); i < len(s.queue); i++ {
+		s.queue[i] = Event{}
+	}
+	s.queue = kept
 }
