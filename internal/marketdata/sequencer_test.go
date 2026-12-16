@@ -101,3 +101,39 @@ func TestSequencerDrainLimitAndEmpty(t *testing.T) {
 	if got:=len(s.Drain(0)); got!=0 { t.Fatalf("zero drain = %d",got) }
 	if got:=len(s.Drain(5)); got!=1 { t.Fatalf("final drain = %d",got) }
 }
+
+
+func TestSequencerGapInvalidatesOnlyAffectedStreamQueue(t *testing.T) {
+	s, err := NewSequencer(8, 2)
+	if err != nil { t.Fatal(err) }
+	if err := s.SetBaseline("BTC-PERP", 1, 10); err != nil { t.Fatal(err) }
+	if err := s.SetBaseline("ETH-PERP", 1, 20); err != nil { t.Fatal(err) }
+	for _, event := range []Event{
+		{Stream:"BTC-PERP", Epoch:1, Sequence:11, Payload:[]byte("btc-stale")},
+		{Stream:"ETH-PERP", Epoch:1, Sequence:21, Payload:[]byte("eth-valid")},
+	} {
+		if got := s.Push(event); got != Accepted { t.Fatalf("push %s: %v", event.Stream, got) }
+	}
+	if got := s.Push(Event{Stream:"BTC-PERP", Epoch:1, Sequence:13}); got != Gap {
+		t.Fatalf("gap outcome = %v", got)
+	}
+	if got := s.QueueDepth(); got != 1 { t.Fatalf("queue depth after gap = %d, want 1", got) }
+	out := s.Drain(8)
+	if len(out) != 1 || out[0].Stream != "ETH-PERP" || string(out[0].Payload) != "eth-valid" {
+		t.Fatalf("remaining events = %#v", out)
+	}
+	stats, _ := s.Stats("BTC-PERP")
+	if !stats.Desynchronized || stats.Gaps != 1 { t.Fatalf("BTC stats = %+v", stats) }
+}
+
+func TestSequencerOverflowInvalidatesAffectedStreamQueue(t *testing.T) {
+	s, err := NewSequencer(2, 2)
+	if err != nil { t.Fatal(err) }
+	if err := s.SetBaseline("BTC-PERP", 1, 10); err != nil { t.Fatal(err) }
+	if err := s.SetBaseline("ETH-PERP", 1, 20); err != nil { t.Fatal(err) }
+	if got := s.Push(Event{Stream:"BTC-PERP", Epoch:1, Sequence:11, Payload:[]byte("btc")}); got != Accepted { t.Fatal(got) }
+	if got := s.Push(Event{Stream:"ETH-PERP", Epoch:1, Sequence:21, Payload:[]byte("eth")}); got != Accepted { t.Fatal(got) }
+	if got := s.Push(Event{Stream:"BTC-PERP", Epoch:1, Sequence:12}); got != Overflow { t.Fatalf("overflow = %v", got) }
+	out := s.Drain(8)
+	if len(out) != 1 || out[0].Stream != "ETH-PERP" { t.Fatalf("queue after overflow = %#v", out) }
+}
