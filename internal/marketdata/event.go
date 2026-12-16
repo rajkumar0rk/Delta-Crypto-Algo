@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -15,21 +16,19 @@ var (
 	ErrPayloadTooLarge = errors.New("market-data payload exceeds limit")
 )
 
-// Event is a normalized, immutable-by-convention public market-data message.
-// Sequence is scoped to (Source, Channel, Symbol); adapters must not compare
-// sequence numbers across different stream keys.
+// Event is a normalized public market-data message. Sequence is scoped to
+// (Source, Channel, Symbol); adapters must not compare across stream keys.
 type Event struct {
-	Source      string          `json:"source"`
-	Channel     string          `json:"channel"`
-	Symbol      string          `json:"symbol"`
-	Sequence    uint64          `json:"sequence"`
-	EventTime   time.Time       `json:"event_time"`
-	ReceivedAt  time.Time       `json:"received_at"`
-	Payload     json.RawMessage `json:"payload"`
+	Source     string          `json:"source"`
+	Channel    string          `json:"channel"`
+	Symbol     string          `json:"symbol"`
+	Sequence   uint64          `json:"sequence"`
+	EventTime  time.Time       `json:"event_time"`
+	ReceivedAt time.Time       `json:"received_at"`
+	Payload    json.RawMessage `json:"payload"`
 }
 
-// NewEvent validates and defensively copies a normalized event. The caller
-// retains ownership of payload and may safely reuse or mutate its buffer.
+// NewEvent validates and defensively copies a normalized event.
 func NewEvent(source, channel, symbol string, sequence uint64, eventTime, receivedAt time.Time, payload []byte) (Event, error) {
 	if source == "" || channel == "" || symbol == "" || sequence == 0 || eventTime.IsZero() || receivedAt.IsZero() {
 		return Event{}, fmt.Errorf("%w: missing stream identity, sequence, or timestamp", ErrInvalidEnvelope)
@@ -47,8 +46,8 @@ func NewEvent(source, channel, symbol string, sequence uint64, eventTime, receiv
 		return Event{}, fmt.Errorf("%w: payload is not JSON: %v", ErrInvalidEnvelope, err)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err == nil {
-		return Event{}, fmt.Errorf("%w: trailing JSON value", ErrInvalidEnvelope)
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return Event{}, fmt.Errorf("%w: trailing or malformed JSON", ErrInvalidEnvelope)
 	}
 	return Event{
 		Source: source, Channel: channel, Symbol: symbol, Sequence: sequence,

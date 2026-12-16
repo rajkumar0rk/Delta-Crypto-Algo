@@ -7,14 +7,6 @@ import (
 	"time"
 )
 
-func validEvent(t *testing.T, payload []byte) Event {
-	t.Helper()
-	now := time.Date(2026, 12, 16, 7, 0, 0, 0, time.UTC)
-	event, err := NewEvent("delta", "ticker", "BTCUSD", 1, now, now, payload)
-	if err != nil { t.Fatalf("NewEvent() error = %v", err) }
-	return event
-}
-
 func TestNewEventRejectsMissingIdentityAndSequence(t *testing.T) {
 	now := time.Now()
 	cases := []struct{name, source, channel, symbol string; sequence uint64}{
@@ -33,7 +25,7 @@ func TestNewEventRejectsMissingIdentityAndSequence(t *testing.T) {
 
 func TestNewEventRejectsInvalidAndTrailingJSON(t *testing.T) {
 	now := time.Now()
-	for _, payload := range [][]byte{[]byte(`{`), []byte(`{} {}`), []byte(`null true`)} {
+	for _, payload := range [][]byte{[]byte(`{`), []byte(`{} {}`), []byte(`null true`), []byte(`{} garbage`)} {
 		if _, err := NewEvent("delta", "ticker", "BTCUSD", 1, now, now, payload); !errors.Is(err, ErrInvalidEnvelope) {
 			t.Fatalf("payload %q: error = %v, want ErrInvalidEnvelope", payload, err)
 		}
@@ -51,7 +43,8 @@ func TestNewEventEnforcesPayloadLimit(t *testing.T) {
 func TestNewEventCopiesPayloadAndNormalizesTimes(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 30, 0, 0, time.FixedZone("IST", 5*60*60+30*60))
 	payload := []byte(`{"price":123}`)
-	event := validEvent(t, payload)
+	event, err := NewEvent("delta", "ticker", "BTCUSD", 1, now, now, payload)
+	if err != nil { t.Fatalf("NewEvent() error = %v", err) }
 	payload[9] = '9'
 	if string(event.Payload) != `{"price":123}` { t.Fatalf("payload aliased caller buffer: %s", event.Payload) }
 	if event.EventTime.Location() != time.UTC || event.ReceivedAt.Location() != time.UTC {
