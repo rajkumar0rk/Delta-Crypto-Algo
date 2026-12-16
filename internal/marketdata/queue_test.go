@@ -23,10 +23,10 @@ func TestQueueRejectsInvalidEvents(t *testing.T) {
 	}
 	cases := []Event{
 		{},
-		func() Event { e := validEvent(0, []byte("{}")); return e }(),
+		validEvent(0, []byte("{}")),
 		func() Event { e := validEvent(1, []byte("{}")); e.ExchangeTime = time.Time{}; return e }(),
-		func() Event { e := validEvent(1, nil); return e }(),
-		func() Event { e := validEvent(1, make([]byte, MaxPayloadBytes+1)); return e }(),
+		validEvent(1, nil),
+		validEvent(1, make([]byte, MaxPayloadBytes+1)),
 	}
 	for _, event := range cases {
 		if err := q.Publish(event); !errors.Is(err, ErrInvalidEvent) {
@@ -121,5 +121,74 @@ func TestQueueConcurrentPublishAndCloseIsRaceSafe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestQueueMetricsCountAdmissionDeliveryAndRejections(t *testing.T) {
+	q, err := NewQueue(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Publish(validEvent(1, []byte("{}"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Publish(validEvent(2, []byte("{}"))); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("Publish() = %v, want ErrQueueFull", err)
+	}
+	if err := q.Publish(Event{}); !errors.Is(err, ErrInvalidEvent) {
+		t.Fatalf("Publish() = %v, want ErrInvalidEvent", err)
+	}
+
+	before := q.Metrics()
+	if before.Accepted != 1 || before.Delivered != 0 || before.Full != 1 ||
+		before.Invalid != 1 || before.Depth != 1 || before.Capacity != 1 || before.IsClosed {
+		t.Fatalf("unexpected metrics before delivery: %+v", before)
+	}
+	if _, err := q.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	q.Close()
+	if err := q.Publish(validEvent(3, []byte("{}"))); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Publish() = %v, want ErrClosed", err)
+	}
+	after := q.Metrics()
+	if after.Accepted != 1 || after.Delivered != 1 || after.ClosedReject != 1 ||
+		after.Depth != 0 || !after.IsClosed {
+		t.Fatalf("unexpected metrics after close: %+v", after)
+	}
+	// A returned snapshot is a value and cannot mutate the queue's counters.
+	before.Accepted = 999
+	if got := q.Metrics().Accepted; got != 1 {
+		t.Fatalf("metrics snapshot mutated queue: Accepted = %d", got)
+	}
+}
+
+func TestQueueMetricsConcurrentSnapshotIsRaceSafe(t *testing.T) {
+	q, _ := NewQueue(16)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(base uint64) {
+			defer wg.Done()
+			for n := uint64(1); n <= 200; n++ {
+				_ = q.Publish(validEvent(base+n, []byte("{}")))
+				_ = q.Metrics()
+			}
+		}(uint64(i) * 1000)
+	}
+	wg.Wait()
+	q.Close()
+	for {
+		_, err := q.Next(context.Background())
+		if errors.Is(err, ErrClosed) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	metrics := q.Metrics()
+	if metrics.Accepted != metrics.Delivered+uint64(metrics.Depth) {
+		t.Fatalf("accounting invariant failed: %+v", metrics)
 	}
 }

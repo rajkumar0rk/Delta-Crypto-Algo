@@ -22,13 +22,42 @@ const MaxPayloadBytes = 1 << 20
 // Event is the transport-neutral envelope delivered to downstream consumers.
 // Sequence is scoped to (Source, Channel, Symbol), not globally.
 type Event struct {
-	Source           string
-	Channel          string
-	Symbol           string
-	Sequence         uint64
-	ExchangeTime     time.Time
-	ReceivedTime     time.Time
-	Payload          []byte
+	Source       string
+	Channel      string
+	Symbol       string
+	Sequence     uint64
+	ExchangeTime time.Time
+	ReceivedTime time.Time
+	Payload      []byte
+}
+
+// QueueMetrics is a point-in-time, race-safe view of queue activity.
+// Counters are cumulative for the lifetime of the queue.
+type QueueMetrics struct {
+	Accepted     uint64
+	Delivered    uint64
+	Invalid      uint64
+	Full         uint64
+	ClosedReject uint64
+	Depth        int
+	Capacity     int
+	IsClosed     bool
+}
+
+// Queue is a bounded FIFO. Publish never waits for capacity: callers must treat
+// ErrQueueFull as data loss and initiate stream resynchronization upstream.
+type Queue struct {
+	mu      sync.Mutex
+	items   chan Event
+	closed  bool
+	metrics QueueMetrics
+}
+
+func NewQueue(capacity int) (*Queue, error) {
+	if capacity < 1 {
+		return nil, fmt.Errorf("capacity must be positive")
+	}
+	return &Queue{items: make(chan Event, capacity), metrics: QueueMetrics{Capacity: capacity}}, nil
 }
 
 func (e Event) validate() error {
@@ -54,27 +83,15 @@ func (e Event) detached() Event {
 	return e
 }
 
-// Queue is a bounded FIFO. Publish never waits for capacity: callers must treat
-// ErrQueueFull as data loss and initiate stream resynchronization upstream.
-type Queue struct {
-	mu     sync.Mutex
-	items  chan Event
-	closed bool
-}
-
-func NewQueue(capacity int) (*Queue, error) {
-	if capacity < 1 {
-		return nil, fmt.Errorf("capacity must be positive")
-	}
-	return &Queue{items: make(chan Event, capacity)}, nil
-}
-
 // Publish validates and copies an event before admitting it to the queue.
 func (q *Queue) Publish(event Event) error {
 	if q == nil {
 		return ErrClosed
 	}
 	if err := event.validate(); err != nil {
+		q.mu.Lock()
+		q.metrics.Invalid++
+		q.mu.Unlock()
 		return err
 	}
 	event = event.detached()
@@ -82,12 +99,15 @@ func (q *Queue) Publish(event Event) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
+		q.metrics.ClosedReject++
 		return ErrClosed
 	}
 	select {
 	case q.items <- event:
+		q.metrics.Accepted++
 		return nil
 	default:
+		q.metrics.Full++
 		return ErrQueueFull
 	}
 }
@@ -108,8 +128,24 @@ func (q *Queue) Next(ctx context.Context) (Event, error) {
 		if !ok {
 			return Event{}, ErrClosed
 		}
+		q.mu.Lock()
+		q.metrics.Delivered++
+		q.mu.Unlock()
 		return event.detached(), nil
 	}
+}
+
+// Metrics returns a consistent snapshot; callers cannot mutate queue counters.
+func (q *Queue) Metrics() QueueMetrics {
+	if q == nil {
+		return QueueMetrics{IsClosed: true}
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	snapshot := q.metrics
+	snapshot.Depth = len(q.items)
+	snapshot.IsClosed = q.closed
+	return snapshot
 }
 
 // Close prevents further publications and allows consumers to drain queued events.
