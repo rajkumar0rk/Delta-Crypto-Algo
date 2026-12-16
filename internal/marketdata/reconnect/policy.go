@@ -32,5 +32,8 @@ func (p Policy) Delay(attempt uint, jitter float64) (time.Duration, error) {
 	if ceiling > p.Max {
 		ceiling = p.Max
 	}
+	if jitter == 1 {
+		return ceiling, nil
+	}
 	return time.Duration(float64(ceiling) * jitter), nil
 }
