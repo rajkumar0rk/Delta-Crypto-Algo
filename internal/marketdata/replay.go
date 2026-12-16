@@ -70,7 +70,7 @@ func (b *ReplayBuffer) ReplayAfter(cursor uint64) ([]Record, error) {
 	}
 	oldestIndex := (b.next - b.count + b.capacity) % b.capacity
 	oldest := b.records[oldestIndex].Sequence
-	if cursor+1 < oldest {
+	if cursor < oldest-1 {
 		return nil, ErrReplayWindowExpired
 	}
 	out := make([]Record, 0, b.count)
