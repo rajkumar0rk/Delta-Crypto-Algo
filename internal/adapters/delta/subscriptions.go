@@ -126,8 +126,8 @@ func (s *PublicSubscriptions) Snapshot() []Subscription {
 }
 
 type Subscription struct {
-	Channel PublicChannel `json:"name"`
-	Symbol string `json:"symbolsItem"`
+	Channel PublicChannel `json:"channel"`
+	Symbol string `json:"symbol"`
 }
 
 // MarshalSubscribeMessage produces a deterministic desired-state message.
