@@ -65,3 +65,31 @@ func TestConcurrentPublishAndDrain(t *testing.T) {
 	}
 	if got:=q.Stats().Delivered; got!=producers*each { t.Fatalf("delivered=%d",got) }
 }
+
+func TestCloseWakesAllWaitingConsumers(t *testing.T) {
+	q, _ := NewQueue(2)
+	const consumers = 3
+	results := make(chan error, consumers)
+	started := make(chan struct{}, consumers)
+	for i:=0;i<consumers;i++ {
+		go func() { started<-struct{}{}; _,err:=q.Next(context.Background()); results<-err }()
+	}
+	for i:=0;i<consumers;i++ { <-started }
+	// Give consumers an opportunity to enter the wait path; Close is a broadcast,
+	// so correctness does not depend on how many are already waiting.
+	time.Sleep(10*time.Millisecond)
+	q.Close()
+	for i:=0;i<consumers;i++ {
+		select {
+		case err:=<-results:
+			if !errors.Is(err,ErrClosed) { t.Fatalf("want ErrClosed, got %v",err) }
+		case <-time.After(time.Second): t.Fatal("consumer remained blocked after Close")
+		}
+	}
+}
+
+func TestQueueRejectsInvalidCapacityAndNilContext(t *testing.T) {
+	if _,err:=NewQueue(0); err==nil { t.Fatal("zero capacity must fail") }
+	q,_:=NewQueue(1)
+	if _,err:=q.Next(nil); err==nil { t.Fatal("nil context must fail") }
+}
