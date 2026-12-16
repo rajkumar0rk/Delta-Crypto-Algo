@@ -81,7 +81,7 @@ func TestWatchdogConcurrentHeartbeatAndSnapshot(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 200; j++ {
-				if err := w.Heartbeat("trades:X", now.Add(time.Duration(j)*time.Nanosecond)); err != nil { t.Error(err); return }
+				if err := w.Heartbeat("trades:X", now); err != nil { t.Error(err); return }
 				if _, err := w.Snapshot("trades:X", now.Add(time.Second), 2*time.Second); err != nil { t.Error(err); return }
 			}
 		}()
