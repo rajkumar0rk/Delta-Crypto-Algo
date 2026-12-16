@@ -195,3 +195,48 @@ func TestSubscriptionSetReplaceAllRejectsInvalidOrOversizedWithoutMutation(t *te
 		t.Fatal("nil receiver must fail closed")
 	}
 }
+
+
+func TestSubscriptionSetRevisionExhaustionFailsClosed(t *testing.T) {
+	set := NewSubscriptionSet(3)
+	first := Subscription{Channel: "ticker", Symbol: "BTCUSD"}
+	second := Subscription{Channel: "trades", Symbol: "ETHUSD"}
+	if err := set.Add(first); err != nil {
+		t.Fatal(err)
+	}
+	set.mu.Lock()
+	set.revision = ^uint64(0)
+	set.mu.Unlock()
+
+	before, revision := set.SnapshotWithRevision()
+	if err := set.Add(second); !errors.Is(err, ErrSubscriptionRevisionExhausted) {
+		t.Fatalf("Add error = %v, want revision exhaustion", err)
+	}
+	if set.Remove(first) {
+		t.Fatal("Remove must not mutate when revision cannot advance")
+	}
+	if err := set.ReplaceAll([]Subscription{second}); !errors.Is(err, ErrSubscriptionRevisionExhausted) {
+		t.Fatalf("ReplaceAll error = %v, want revision exhaustion", err)
+	}
+	after, afterRevision := set.SnapshotWithRevision()
+	if !reflect.DeepEqual(after, before) || afterRevision != revision {
+		t.Fatalf("exhaustion mutated state: before=%#v/%d after=%#v/%d", before, revision, after, afterRevision)
+	}
+}
+
+func TestSubscriptionSetNoOpRemainsAllowedAtRevisionExhaustion(t *testing.T) {
+	set := NewSubscriptionSet(1)
+	topic := Subscription{Channel: "ticker", Symbol: "BTCUSD"}
+	if err := set.Add(topic); err != nil {
+		t.Fatal(err)
+	}
+	set.mu.Lock()
+	set.revision = ^uint64(0)
+	set.mu.Unlock()
+	if err := set.Add(topic); err != nil {
+		t.Fatalf("idempotent Add should remain safe: %v", err)
+	}
+	if err := set.ReplaceAll([]Subscription{topic}); err != nil {
+		t.Fatalf("semantic no-op replacement should remain safe: %v", err)
+	}
+}

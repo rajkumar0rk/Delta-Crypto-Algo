@@ -10,6 +10,7 @@ import (
 var (
 	ErrInvalidSubscription = errors.New("market data subscription must include a channel and symbol")
 	ErrSubscriptionLimit   = errors.New("market data subscription limit reached")
+	ErrSubscriptionRevisionExhausted = errors.New("market data subscription revision exhausted")
 )
 
 // Subscription identifies one public-feed topic. Channel and Symbol are
@@ -63,12 +64,16 @@ func (s *SubscriptionSet) Add(topic Subscription) error {
 	if len(s.items) >= s.max {
 		return ErrSubscriptionLimit
 	}
+	if s.revision == ^uint64(0) {
+		return ErrSubscriptionRevisionExhausted
+	}
 	s.items[topic] = struct{}{}
 	s.revision++
 	return nil
 }
 
-// Remove is idempotent and reports whether a topic was present.
+// Remove is idempotent and reports whether a topic was present. It returns
+// false when the revision counter is exhausted, leaving the desired set intact.
 func (s *SubscriptionSet) Remove(topic Subscription) bool {
 	if s == nil {
 		return false
@@ -79,7 +84,7 @@ func (s *SubscriptionSet) Remove(topic Subscription) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.items[topic]; !exists {
+	if _, exists := s.items[topic]; !exists || s.revision == ^uint64(0) {
 		return false
 	}
 	delete(s.items, topic)
@@ -125,7 +130,6 @@ func (s *SubscriptionSet) Len() int {
 	return len(s.items)
 }
 
-
 // ReplaceAll atomically installs a complete desired topic set. Inputs are
 // normalized and deduplicated before admission; invalid or oversized input
 // leaves the current set and revision untouched. A semantic no-op preserves
@@ -149,6 +153,9 @@ func (s *SubscriptionSet) ReplaceAll(topics []Subscription) error {
 	}
 	if equalSubscriptions(s.items, next) {
 		return nil
+	}
+	if s.revision == ^uint64(0) {
+		return ErrSubscriptionRevisionExhausted
 	}
 	s.items = next
 	s.revision++
