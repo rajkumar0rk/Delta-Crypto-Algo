@@ -85,3 +85,15 @@ func TestQueueConcurrentProducers(t *testing.T) {
 		seen[v] = true
 	}
 }
+
+
+func TestQueueBackingStorageRemainsBounded(t *testing.T) {
+	q := newTestQueue(t, 3)
+	for i := 0; i < 1000; i++ {
+		if !q.TryPush(i) { t.Fatalf("push %d rejected", i) }
+		if _, err := q.Pop(context.Background()); err != nil { t.Fatal(err) }
+	}
+	if len(q.items) > q.capacity || cap(q.items) > q.capacity {
+		t.Fatalf("storage grew beyond capacity: len=%d cap=%d limit=%d", len(q.items), cap(q.items), q.capacity)
+	}
+}
