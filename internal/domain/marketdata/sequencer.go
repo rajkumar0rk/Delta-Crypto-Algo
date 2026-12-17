@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 var (
@@ -46,18 +47,9 @@ type State struct {
 // Tracker admits snapshots and contiguous deltas. A gap invalidates the
 // stream until a snapshot at or beyond every sequence already observed.
 type Tracker struct {
-	mu     syncMutex
+	mu     sync.Mutex
 	states map[StreamKey]State
 }
-
-// syncMutex is kept as an alias to make the synchronization primitive explicit.
-type syncMutex struct { lock chan struct{} }
-
-func (m *syncMutex) Lock() {
-	if m.lock == nil { m.lock = make(chan struct{}, 1) }
-	m.lock <- struct{}{}
-}
-func (m *syncMutex) Unlock() { <-m.lock }
 
 // NewTracker returns an empty tracker.
 func NewTracker() *Tracker { return &Tracker{states: make(map[StreamKey]State)} }
