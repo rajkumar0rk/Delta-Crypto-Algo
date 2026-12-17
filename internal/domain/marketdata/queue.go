@@ -16,20 +16,20 @@ var (
 // Queue is a bounded FIFO. Producers never block: TryPush rejects events when
 // full or closed. Close prevents new events but allows consumers to drain items.
 type Queue[T any] struct {
-	mu      sync.Mutex
-	items   []T
-	head    int
+	mu       sync.Mutex
+	items    []T
+	head     int
 	capacity int
-	dropped uint64
-	closed  bool
-	changed chan struct{}
+	dropped  uint64
+	closed   bool
+	changed  chan struct{}
 }
 
 type QueueStats struct {
-	Depth   int
+	Depth    int
 	Capacity int
-	Dropped uint64
-	Closed  bool
+	Dropped  uint64
+	Closed   bool
 }
 
 func NewQueue[T any](capacity int) (*Queue[T], error) {
@@ -47,6 +47,14 @@ func (q *Queue[T]) TryPush(event T) bool {
 	if q.closed || len(q.items)-q.head >= q.capacity {
 		q.dropped++
 		return false
+	}
+	// Compact consumed slots before append so backing storage remains bounded
+	// by the configured capacity even under sustained producer/consumer churn.
+	if q.head > 0 && len(q.items) == cap(q.items) {
+		remaining := copy(q.items, q.items[q.head:])
+		clear(q.items[remaining:])
+		q.items = q.items[:remaining]
+		q.head = 0
 	}
 	q.items = append(q.items, event)
 	q.signalLocked()
@@ -100,7 +108,7 @@ func (q *Queue[T]) Close() {
 func (q *Queue[T]) Stats() QueueStats {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return QueueStats{Depth: len(q.items)-q.head, Capacity: q.capacity, Dropped: q.dropped, Closed: q.closed}
+	return QueueStats{Depth: len(q.items) - q.head, Capacity: q.capacity, Dropped: q.dropped, Closed: q.closed}
 }
 
 func (q *Queue[T]) signalLocked() {
