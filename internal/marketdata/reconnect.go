@@ -35,13 +35,10 @@ func (p BackoffPolicy) Delay(attempt uint32) (time.Duration, error) {
 		return 0, err
 	}
 	d := float64(p.Base)
-	for i := uint32(0); i < attempt && d < float64(p.Max); i++ {
-		d *= p.Multiplier
-		if math.IsInf(d, 0) || d > float64(p.Max) {
-			d = float64(p.Max)
-		}
+	if attempt > 0 && p.Multiplier > 1 && d < float64(p.Max) {
+		d *= math.Pow(p.Multiplier, float64(attempt))
 	}
-	if d > float64(p.Max) {
+	if math.IsInf(d, 0) || d > float64(p.Max) {
 		d = float64(p.Max)
 	}
 	if p.Jitter > 0 {
