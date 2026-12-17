@@ -52,7 +52,7 @@ func TestBackoffRejectsInvalidConfigurationAndRandomness(t *testing.T) {
 
 func TestBackoffLargeAttemptDoesNotOverflow(t *testing.T) {
 	p := BackoffPolicy{Base: time.Nanosecond, Max: time.Hour, Multiplier: 10}
-	got, err := p.Delay(math.MaxUint32)
+	got, err := p.Delay(^uint32(0))
 	if err != nil || got != time.Hour {
 		t.Fatalf("got %s, err %v", got, err)
 	}
