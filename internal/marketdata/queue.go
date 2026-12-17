@@ -37,14 +37,12 @@ func NewQueue[T any](capacity int) (*Queue[T], error) {
 	if capacity < 1 {
 		return nil, ErrInvalidSize
 	}
-	return &Queue[T]{items: make([]T, 0, capacity), limit: capacity, changed: make(chan struct{}, 1)}, nil
+	return &Queue[T]{items: make([]T, 0, capacity), limit: capacity, changed: make(chan struct{})}, nil
 }
 
 func (q *Queue[T]) signal() {
-	select {
-	case q.changed <- struct{}{}:
-	default:
-	}
+	close(q.changed)
+	q.changed = make(chan struct{})
 }
 
 // TryPush admits one event without waiting. ErrQueueFull means the caller
@@ -89,11 +87,12 @@ func (q *Queue[T]) Pop(ctx context.Context) (T, error) {
 			q.mu.Unlock()
 			return zero, ErrQueueClosed
 		}
+		changed := q.changed
 		q.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return zero, ctx.Err()
-		case <-q.changed:
+		case <-changed:
 		}
 	}
 }
