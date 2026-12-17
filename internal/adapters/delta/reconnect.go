@@ -40,6 +40,9 @@ func (p ReconnectPolicy) Delay(attempt uint, jitterSample float64) (time.Duratio
 	}
 
 	factor := 1 - p.Jitter + p.Jitter*jitterSample
+	if factor == 1 {
+		return capDelay, nil
+	}
 	delay := time.Duration(float64(capDelay) * factor)
 	if delay < 0 {
 		return 0, ErrInvalidReconnectPolicy
