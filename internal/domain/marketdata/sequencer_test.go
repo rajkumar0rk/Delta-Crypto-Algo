@@ -112,3 +112,29 @@ func TestSnapshotCannotRollBackReadyStream(t *testing.T) {
 		t.Fatal("rejected stale snapshot must not invalidate good stream")
 	}
 }
+
+func TestSnapshotAfterGapCannotRollBackObservedSequence(t *testing.T) {
+	s := NewSequencer()
+	_, _ = s.Admit(testEvent(100, true))
+	if _, err := s.Admit(testEvent(105, false)); !errors.Is(err, ErrSequenceGap) {
+		t.Fatalf("gap: got %v", err)
+	}
+	if _, err := s.Admit(testEvent(104, true)); !errors.Is(err, ErrStaleEvent) {
+		t.Fatalf("snapshot behind observed gap sequence: got %v", err)
+	}
+	if s.Ready(testEvent(1, false).Key) {
+		t.Fatal("stale recovery snapshot must not restore readiness")
+	}
+	if got, err := s.Admit(testEvent(105, true)); err != nil || got != AcceptedSnapshot {
+		t.Fatalf("snapshot at observed sequence: got %v, %v", got, err)
+	}
+}
+
+func TestRejectsWhitespacePaddedStreamKeys(t *testing.T) {
+	s := NewSequencer()
+	e := testEvent(1, true)
+	e.Key.Symbol = " XYZ"
+	if _, err := s.Admit(e); !errors.Is(err, ErrInvalidEvent) {
+		t.Fatalf("padded key: got %v", err)
+	}
+}
