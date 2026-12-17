@@ -84,3 +84,22 @@ func TestQueueWakesBlockedConsumerOnClose(t *testing.T) {
 		t.Fatal("blocked consumer was not woken")
 	}
 }
+
+func TestQueueCloseWakesAllBlockedConsumers(t *testing.T) {
+	q, _ := NewQueue[int](1)
+	const consumers = 3
+	results := make(chan error, consumers)
+	for i := 0; i < consumers; i++ {
+		go func() { _, err := q.Pop(context.Background()); results <- err }()
+	}
+	time.Sleep(10 * time.Millisecond)
+	q.Close()
+	for i := 0; i < consumers; i++ {
+		select {
+		case err := <-results:
+			if !errors.Is(err, ErrQueueClosed) { t.Fatalf("consumer %d: expected close, got %v", i, err) }
+		case <-time.After(time.Second):
+			t.Fatalf("consumer %d was not woken", i)
+		}
+	}
+}
