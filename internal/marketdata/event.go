@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,13 +19,13 @@ var ErrInvalidEvent = errors.New("invalid market-data event")
 // Event is the normalized boundary between venue adapters and downstream consumers.
 // Sequence is scoped by (Venue, Channel, Symbol); it is not globally comparable.
 type Event struct {
-	Venue       string
-	Channel     string
-	Symbol      string
-	Sequence    uint64
-	ExchangeAt  time.Time
-	ReceivedAt  time.Time
-	Payload     json.RawMessage
+	Venue      string
+	Channel    string
+	Symbol     string
+	Sequence   uint64
+	ExchangeAt time.Time
+	ReceivedAt time.Time
+	Payload    json.RawMessage
 }
 
 // Validate checks envelope invariants without interpreting venue-specific payload fields.
@@ -38,9 +39,6 @@ func (e Event) Validate() error {
 	if e.ExchangeAt.IsZero() || e.ReceivedAt.IsZero() {
 		return fmt.Errorf("%w: both timestamps are required", ErrInvalidEvent)
 	}
-	if e.ExchangeAt.Location() == nil || e.ReceivedAt.Location() == nil {
-		return fmt.Errorf("%w: invalid timestamp location", ErrInvalidEvent)
-	}
 	if len(e.Payload) == 0 || len(e.Payload) > MaxPayloadBytes || !utf8.Valid(e.Payload) {
 		return fmt.Errorf("%w: payload is empty, oversized, or invalid UTF-8", ErrInvalidEvent)
 	}
@@ -50,8 +48,8 @@ func (e Event) Validate() error {
 		return fmt.Errorf("%w: payload must be a JSON object", ErrInvalidEvent)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err == nil {
-		return fmt.Errorf("%w: trailing JSON value", ErrInvalidEvent)
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("%w: trailing or malformed JSON data", ErrInvalidEvent)
 	}
 	return nil
 }
