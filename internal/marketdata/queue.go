@@ -10,10 +10,10 @@ var (
 	ErrQueueFull = errors.New("market-data queue is full")
 	ErrQueueClosed = errors.New("market-data queue is closed")
 	ErrInvalidCapacity = errors.New("market-data queue capacity must be positive")
+	ErrNilContext = errors.New("context must not be nil")
 )
 
-// Queue is a bounded FIFO for transferring normalized market events between
-// feed readers and downstream consumers. Push never blocks on a consumer.
+// Queue is a bounded FIFO for normalized events. Push never waits for a consumer.
 type Queue[T any] struct {
 	mu sync.Mutex
 	items []T
@@ -26,29 +26,26 @@ type Queue[T any] struct {
 	rejected uint64
 }
 
-// NewQueue creates a queue with a fixed maximum number of pending events.
 func NewQueue[T any](capacity int) (*Queue[T], error) {
-	if capacity <= 0 {
-		return nil, ErrInvalidCapacity
-	}
-	return &Queue[T]{
-		items: make([]T, 0, capacity),
-		capacity: capacity,
-		wake: make(chan struct{}, 1),
-		done: make(chan struct{}),
-	}, nil
+	if capacity <= 0 { return nil, ErrInvalidCapacity }
+	return &Queue[T]{items: make([]T, 0, capacity), capacity: capacity, wake: make(chan struct{}, 1), done: make(chan struct{})}, nil
 }
 
-// Push admits an event immediately or reports backpressure/closure.
+// Push either admits the event immediately or reports explicit backpressure.
 func (q *Queue[T]) Push(event T) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.closed {
-		return ErrQueueClosed
-	}
-	if len(q.items) == q.capacity {
+	if q.closed { return ErrQueueClosed }
+	depth := len(q.items) - q.head
+	if depth == q.capacity {
 		q.rejected++
 		return ErrQueueFull
+	}
+	// Reclaim consumed prefix before appending, keeping storage bounded by capacity.
+	if q.head > 0 {
+		copy(q.items, q.items[q.head:])
+		q.items = q.items[:depth]
+		q.head = 0
 	}
 	q.items = append(q.items, event)
 	q.accepted++
@@ -56,11 +53,10 @@ func (q *Queue[T]) Push(event T) error {
 	return nil
 }
 
-// Pop waits for an event or context cancellation. Accepted events are drained
-// before ErrQueueClosed is returned after Close.
+// Pop waits for data or cancellation. Close preserves and drains accepted events.
 func (q *Queue[T]) Pop(ctx context.Context) (T, error) {
 	var zero T
-	if ctx == nil { return zero, errors.New("context must not be nil") }
+	if ctx == nil { return zero, ErrNilContext }
 	for {
 		q.mu.Lock()
 		if q.head < len(q.items) {
@@ -81,13 +77,13 @@ func (q *Queue[T]) Pop(ctx context.Context) (T, error) {
 		q.mu.Unlock()
 		select {
 		case <-ctx.Done(): return zero, ctx.Err()
-		case <-q.done: // Re-check the queue so buffered events drain first.
+		case <-q.done:
 		case <-q.wake:
 		}
 	}
 }
 
-// Close is idempotent and wakes blocked consumers without discarding events.
+// Close is idempotent and wakes all blocked consumers.
 func (q *Queue[T]) Close() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -96,7 +92,7 @@ func (q *Queue[T]) Close() {
 	close(q.done)
 }
 
-// Stats returns a consistent snapshot of queue pressure counters.
+// Stats returns a consistent pressure and lifecycle snapshot.
 func (q *Queue[T]) Stats() (depth, capacity int, accepted, rejected uint64, closed bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
