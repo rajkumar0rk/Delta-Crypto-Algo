@@ -99,10 +99,11 @@ func (g *SequenceGate) ApplyDelta(d Delta) error {
 		return ErrDuplicate
 	}
 	if d.Sequence != state.sequence+1 {
+		expected := state.sequence + 1
 		state.sequence = d.Sequence
 		state.ready = false
 		g.streams[d.Key] = state
-		return fmt.Errorf("%w: expected %d, received %d", ErrSequenceGap, state.sequence-1, d.Sequence)
+		return fmt.Errorf("%w: expected %d, received %d", ErrSequenceGap, expected, d.Sequence)
 	}
 	state.sequence = d.Sequence
 	g.streams[d.Key] = state
